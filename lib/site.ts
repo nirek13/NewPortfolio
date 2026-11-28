@@ -2,7 +2,7 @@ export const SITE_URL = 'https://www.nirekshetty.com';
 export const SITE_NAME = 'Nirek Shetty';
 export const SITE_TITLE = 'Co-founder & CTO of Plyxl (YC W27)';
 export const SITE_DESCRIPTION =
-  'Nirek Shetty is the co-founder and CTO of Plyxl (YC W27), the workspace that does the work. Based in Toronto; former product engineer at Penseum and founder of Hackathons Canada.';
+  'Co-founder and CTO of Plyxl (YC W27), the workspace that does the work. Previously a product engineer at Penseum (2M+ learners) and founder of Hackathons North America (6k members).';
 
 export const YC_FOUNDER_URL = 'https://www.ycombinator.com/founders/nirek-shetty';
 export const YC_COMPANY_URL = 'https://www.ycombinator.com/companies/plyxl';
@@ -31,7 +31,7 @@ export const PERSON_JSON_LD = {
       sameAs: [YC_COMPANY_URL, 'https://x.com/plyxlapp'],
       founder: { '@type': 'Person', name: SITE_NAME, url: SITE_URL },
     },
-    { '@type': 'Organization', name: 'Hackathons Canada', url: 'https://hna.dev' },
+    { '@type': 'Organization', name: 'Hackathons North America', url: 'https://hna.dev' },
     { '@type': 'Organization', name: 'Contractual', url: 'https://contractual.ca' },
   ],
   memberOf: { '@type': 'Organization', name: 'Y Combinator', url: 'https://www.ycombinator.com' },

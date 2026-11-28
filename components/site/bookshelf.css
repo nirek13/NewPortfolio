@@ -1,0 +1,378 @@
+/* ------------------------------------------------------------------ */
+/*  The bookshelf: real spines, a thin plank, a book that swings out    */
+/* ------------------------------------------------------------------ */
+
+.shelf {
+  /* height of the tallest book; everything else is a ratio of it */
+  --H: 216px;
+  /* spine widths are stored at full size, scaled here */
+  --s: 1;
+  --gap: 3px;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur: 0.62s;
+  --lean: 5deg;
+  --plank-line: hsl(var(--foreground) / 0.82);
+  --plank-face: hsl(var(--foreground) / 0.045);
+  --plank-edge: hsl(var(--foreground) / 0.1);
+  --contact: rgb(0 0 0 / 0.22);
+  --edge: rgb(0 0 0 / 0.14);
+  width: 100%;
+}
+
+.dark .shelf {
+  --plank-line: hsl(var(--foreground) / 0.32);
+  --plank-face: hsl(var(--foreground) / 0.035);
+  --plank-edge: hsl(var(--foreground) / 0.06);
+  --contact: rgb(0 0 0 / 0.6);
+  --edge: rgb(255 255 255 / 0.09);
+}
+
+.shelf-row {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--gap);
+  /* room for a book to rise as it comes out */
+  padding: 1.5rem 0 0 2px;
+  min-height: calc(var(--H) + 1.5rem);
+}
+
+/* ---- one book's footprint on the shelf ---- */
+
+.shelf-slot {
+  --w: calc(var(--t) * var(--s) * 1px);
+  --h: calc(var(--H) * var(--hr));
+  --cw: calc(var(--h) * var(--ar));
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--w);
+  height: var(--h);
+  perspective: 900px;
+  perspective-origin: 50% 40%;
+  transition: width var(--dur) var(--ease), margin var(--dur) var(--ease);
+}
+
+/* the soft shadow where a book meets the plank */
+.shelf-slot::after {
+  content: '';
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  bottom: -1px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--contact);
+  filter: blur(3px);
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+/* Open: the projected width of the spine (turned 60deg) plus the cover (turned 30deg). */
+.shelf-slot.is-open {
+  z-index: 2;
+  width: calc(var(--w) * 0.5 + var(--cw) * 0.866);
+  margin: 0 6px;
+}
+
+.shelf-slot.is-open::after {
+  opacity: 0.45;
+  transform: scaleX(0.92);
+}
+
+/* one book rests against its neighbour */
+.shelf-slot.is-leaning {
+  margin-left: calc(var(--h) * 0.087 + 1px);
+}
+
+.shelf-slot.is-leaning .shelf-book {
+  transform: rotate(calc(var(--lean) * -1));
+  transform-origin: 0 100%;
+}
+
+.shelf-slot.is-leaning::after {
+  left: -6%;
+  right: 12%;
+}
+
+.shelf-slot.is-leaning.is-open {
+  margin-left: 6px;
+}
+
+.shelf-slot.is-leaning.is-open .shelf-book {
+  transform: translateY(-10px);
+}
+
+/* ---- the book itself ---- */
+
+.shelf-book {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  position: absolute;
+  inset: 0;
+  display: block;
+  transform-style: preserve-3d;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur) var(--ease);
+}
+
+.shelf-slot.is-open .shelf-book {
+  transform: translateY(-10px);
+}
+
+.shelf-book:focus {
+  outline: none;
+}
+
+.shelf-book:focus-visible .shelf-spine {
+  outline: 1px solid hsl(var(--foreground));
+  outline-offset: 3px;
+}
+
+/* Spine and cover meet at x = --w; both hinge there, so it reads as one rigid book. */
+.shelf-spine,
+.shelf-cover {
+  position: absolute;
+  bottom: 0;
+  height: var(--h);
+  backface-visibility: hidden;
+  transition: transform var(--dur) var(--ease), filter var(--dur) var(--ease);
+}
+
+.shelf-spine {
+  left: 0;
+  width: var(--w);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(14px * var(--s)) 0 calc(12px * var(--s));
+  overflow: hidden;
+  color: var(--ink);
+  background-color: var(--spine);
+  background-image:
+    /* the spine is rounded: light catches the left third, the edges roll off */
+    linear-gradient(
+      90deg,
+      rgb(0 0 0 / 0.2) 0%,
+      rgb(255 255 255 / 0.09) 16%,
+      rgb(255 255 255 / 0.04) 38%,
+      rgb(0 0 0 / 0) 60%,
+      rgb(0 0 0 / 0.1) 88%,
+      rgb(0 0 0 / 0.24) 100%
+    ),
+    /* worn top and bottom edges */
+    linear-gradient(180deg, rgb(0 0 0 / 0.1), transparent 3px, transparent calc(100% - 4px), rgb(0 0 0 / 0.16));
+  box-shadow: inset 0 0 0 0.5px var(--edge);
+  transform-origin: 100% 50%;
+  transform: translateX(0) rotateY(0deg);
+}
+
+/* paper grain on every spine */
+.shelf-spine::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.32;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* the darkening as the spine turns away from the light */
+.shelf-spine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.38);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+
+/* cloth-bound hardcovers: a fine weave and two blind-stamped rules */
+.shelf-book.is-cloth .shelf-spine {
+  background-image:
+    linear-gradient(
+      90deg,
+      rgb(0 0 0 / 0.2) 0%,
+      rgb(255 255 255 / 0.09) 16%,
+      rgb(255 255 255 / 0.04) 38%,
+      rgb(0 0 0 / 0) 60%,
+      rgb(0 0 0 / 0.1) 88%,
+      rgb(0 0 0 / 0.24) 100%
+    ),
+    linear-gradient(180deg, rgb(0 0 0 / 0.1), transparent 3px, transparent calc(100% - 4px), rgb(0 0 0 / 0.16)),
+    linear-gradient(
+      180deg,
+      transparent 9px,
+      color-mix(in srgb, var(--ink) 40%, transparent) 9px 10px,
+      transparent 10px calc(100% - 9px),
+      color-mix(in srgb, var(--ink) 40%, transparent) calc(100% - 9px) calc(100% - 8px),
+      transparent calc(100% - 8px)
+    ),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.045) 0 1px, transparent 1px 2px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.04) 0 1px, transparent 1px 2px);
+}
+
+.shelf-spine-title,
+.shelf-spine-author {
+  position: relative;
+  z-index: 1;
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+  line-height: 1;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.shelf-spine-title {
+  font-size: clamp(8px, calc(var(--w) * 0.34), 11.5px);
+  font-weight: 600;
+  letter-spacing: 0.15em;
+}
+
+.shelf-spine-author {
+  font-size: clamp(6.5px, calc(var(--w) * 0.24), 8px);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  opacity: 0.72;
+}
+
+/* the cover waits edge-on, hinged to the spine's front edge */
+.shelf-cover {
+  left: var(--w);
+  width: var(--cw);
+  overflow: hidden;
+  background: var(--spine);
+  transform-origin: 0 50%;
+  transform: translateX(0) rotateY(90deg);
+  box-shadow: inset 0 0 0 0.5px var(--edge);
+}
+
+.shelf-cover img {
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* hinge crease and a faint sheen across the board */
+.shelf-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      rgb(0 0 0 / 0.28) 0,
+      rgb(0 0 0 / 0.06) 3px,
+      rgb(255 255 255 / 0.14) 6px,
+      rgb(255 255 255 / 0) 12px
+    ),
+    linear-gradient(105deg, rgb(255 255 255 / 0) 40%, rgb(255 255 255 / 0.07) 55%, rgb(255 255 255 / 0) 70%);
+}
+
+/* Open: turn the whole book 60deg, shifting left so it stays inside its slot. */
+.shelf-slot.is-open .shelf-spine {
+  transform: translateX(calc(var(--w) * -0.5)) rotateY(-60deg);
+}
+
+.shelf-slot.is-open .shelf-spine::after {
+  opacity: 1;
+}
+
+.shelf-slot.is-open .shelf-cover {
+  transform: translateX(calc(var(--w) * -0.5)) rotateY(30deg);
+}
+
+/* ---- the plank ---- */
+
+.shelf-plank {
+  position: relative;
+  height: 7px;
+  border-top: 1px solid var(--plank-line);
+  background: linear-gradient(180deg, var(--plank-face), transparent);
+  border-bottom: 1px solid var(--plank-edge);
+}
+
+.shelf-plank::after {
+  content: '';
+  position: absolute;
+  left: 1%;
+  right: 1%;
+  top: 100%;
+  height: 14px;
+  background: linear-gradient(180deg, hsl(var(--foreground) / 0.06), transparent);
+  pointer-events: none;
+}
+
+/* ---- caption ---- */
+
+.shelf-caption {
+  min-height: 1.4rem;
+  margin-top: 1.1rem;
+  font-size: 13px;
+  line-height: 1.4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+
+.shelf-caption-title {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+}
+
+.shelf-caption-author {
+  color: hsl(var(--muted-foreground));
+}
+
+/* ---- phones: slightly smaller books, and the shelf scrolls if it must ---- */
+
+@media (max-width: 520px) {
+  .shelf {
+    --H: 190px;
+    --s: 0.86;
+  }
+
+  .shelf-row {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    scroll-padding: 0 1.25rem;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    /* bleed to the screen edge so books slide off it, not off an invisible wall */
+    margin: 0 -1.25rem;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+  }
+
+  .shelf-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shelf-slot {
+    scroll-snap-align: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-slot,
+  .shelf-slot::after,
+  .shelf-book,
+  .shelf-spine,
+  .shelf-spine::after,
+  .shelf-cover {
+    transition: none;
+  }
+}
+
+/* an open book is its own focus indicator */
+.shelf-slot.is-open .shelf-book:focus-visible .shelf-spine {
+  outline: none;
+}

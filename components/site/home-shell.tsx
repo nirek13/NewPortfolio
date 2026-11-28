@@ -5,9 +5,10 @@ import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { ThemeToggle } from '@/components/site/theme-toggle';
 import { AsciiPasture } from '@/components/site/ascii';
+import '@/app/home.css';
 
 const NAV = [
-  { label: 'books', href: '/books' },
+  { label: 'books i love', href: '/books' },
   { label: 'github', href: 'https://github.com/nirek13' },
 ];
 

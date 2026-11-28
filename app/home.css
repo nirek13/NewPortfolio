@@ -1,0 +1,258 @@
+/* ------------------------------------------------------------------ */
+/*  Home: one quiet column. Loaded after globals.css (via home-shell),  */
+/*  so these rules refine the base .home-* styles there.                */
+/* ------------------------------------------------------------------ */
+
+.home {
+  --home-ease: cubic-bezier(0.22, 0.61, 0.24, 1);
+  --home-ink: hsl(var(--foreground));
+  --home-quiet: hsl(var(--muted-foreground));
+  --home-rule: hsl(var(--foreground) / 0.2);
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'cv11', 'ss01', 'calt', 'kern';
+}
+
+/* A measure of ~70 characters. The shelf keeps the wider column it was built for. */
+.home-col {
+  max-width: 35.5rem;
+  padding: 5.5rem 1.5rem 4rem;
+}
+
+.home-col:has(.home-books) {
+  max-width: 37rem;
+}
+
+/* ---- header -------------------------------------------------------- */
+
+.home-head {
+  align-items: baseline;
+  margin-bottom: 2.75rem;
+}
+
+.home-name {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.018em;
+  /* Inter's side bearing makes a capital N sit a hair right of the text below */
+  margin-left: -0.04em;
+}
+
+.home-nav {
+  gap: 1.125rem;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: -0.003em;
+}
+
+.home-nav a {
+  color: var(--home-quiet);
+  transition: color 0.2s ease;
+}
+
+.home-nav a:hover,
+.home-nav a[aria-current='page'] {
+  color: var(--home-ink);
+}
+
+/* The theme switch: a small contrast mark, half ink and half paper.
+   It turns over when pressed, so the filled half always faces the theme you'd get. */
+.home-nav .theme-toggle {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-left: 0.125rem;
+  border: 1px solid var(--home-ink);
+  background: linear-gradient(90deg, var(--home-ink) 50%, transparent 50%);
+  transform: rotate(0deg);
+  /* no transition by default, so the stored theme doesn't spin in on load */
+  transition: none;
+  cursor: pointer;
+}
+
+.home-nav .theme-toggle[aria-pressed='true'] {
+  background: linear-gradient(90deg, var(--home-ink) 50%, transparent 50%);
+  transform: rotate(180deg);
+}
+
+.home-nav .theme-toggle:hover,
+.home-nav .theme-toggle:focus-visible {
+  transition: transform 0.55s var(--home-ease);
+}
+
+/* ---- prose --------------------------------------------------------- */
+
+.home-intro {
+  font-size: 15px;
+  line-height: 1.625;
+  letter-spacing: -0.009em;
+}
+
+.home-intro p {
+  text-wrap: pretty;
+  hanging-punctuation: first;
+}
+
+.home-intro p + p {
+  margin-top: 0.875rem;
+}
+
+.home-intro .aside {
+  color: var(--home-quiet);
+}
+
+.home-small {
+  margin-top: 1.5rem !important;
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: -0.003em;
+  color: var(--home-quiet);
+}
+
+/* ---- links --------------------------------------------------------- */
+
+.ink-link {
+  color: var(--home-ink);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--home-rule);
+  text-underline-offset: 0.24em;
+  text-decoration-skip-ink: auto;
+  transition: text-decoration-color 0.25s ease;
+}
+
+.ink-link:hover,
+.org:hover .ink-link {
+  text-decoration-color: var(--home-ink);
+}
+
+/* ---- companies, with their logo in front --------------------------- */
+
+.org-logo {
+  width: 0.96em;
+  height: 0.96em;
+  margin-right: 0.32em;
+  /* centre the mark on the cap height rather than the line box */
+  vertical-align: -0.13em;
+  border-radius: 0;
+  overflow: visible;
+  transition: transform 0.3s var(--home-ease);
+}
+
+.org:hover .org-logo {
+  transform: translateY(-1px);
+}
+
+/* dark app-icon tiles get a hairline so they keep their edge on a dark page */
+.org-logo--tile {
+  border-radius: 22%;
+}
+
+.org-logo--tile img {
+  border-radius: inherit;
+}
+
+.dark .org-logo--tile {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+/* ---- focus --------------------------------------------------------- */
+
+.home a:focus-visible {
+  outline: 1.5px solid var(--home-ink);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.home-nav .theme-toggle:focus-visible {
+  outline: 1.5px solid var(--home-ink);
+  outline-offset: 3px;
+  border-radius: 50%;
+}
+
+/* ---- arrival ------------------------------------------------------- */
+/* The lines rise in, one after another, as the signature intro clears.
+   The hidden state exists only while the intro is still on screen, so the
+   resting state is always fully visible (and nothing moves for visitors who
+   prefer reduced motion, since the intro never starts for them). */
+
+.home-head,
+.home-intro > *,
+.home-books {
+  transition:
+    opacity 0.7s var(--home-ease) calc(var(--rise, 0) * 70ms),
+    transform 0.7s var(--home-ease) calc(var(--rise, 0) * 70ms);
+}
+
+.home-intro > :nth-child(1) { --rise: 1; }
+.home-intro > :nth-child(2) { --rise: 2; }
+.home-intro > :nth-child(3) { --rise: 3; }
+.home-intro > :nth-child(4) { --rise: 4; }
+.home-intro > :nth-child(n + 5),
+.home-books { --rise: 5; }
+
+html[data-sig-loading]:not(:has(.sig-loader.is-leaving)) :is(.home-head, .home-intro > *, .home-books) {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-head,
+  .home-intro > *,
+  .home-books,
+  .org-logo,
+  .ink-link,
+  .home-nav a,
+  .home-nav .theme-toggle,
+  .home-nav .theme-toggle:hover,
+  .home-nav .theme-toggle:focus-visible {
+    transition: none;
+  }
+
+  .org:hover .org-logo {
+    transform: none;
+  }
+}
+
+/* ---- phones -------------------------------------------------------- */
+
+@media (max-width: 520px) {
+  .home-col {
+    padding: 3.5rem 1.25rem 3rem;
+  }
+
+  .home-head {
+    margin-bottom: 2.25rem;
+  }
+
+  /* 44px-ish tap targets without moving anything */
+  .home-nav a {
+    padding: 0.875rem 0.25rem;
+    margin: -0.875rem -0.25rem;
+  }
+
+  .home-nav .theme-toggle::before {
+    inset: -16px;
+  }
+
+  .home-intro {
+    font-size: 15.5px;
+    line-height: 1.6;
+  }
+
+  .home-small {
+    font-size: 13.5px;
+  }
+}
+
+/* Legible over the art without clearing a box under it: every glyph gets a
+   tight halo in the page colour, so characters behind the words step aside
+   only where the letters are. */
+.home-col {
+  text-shadow:
+    0 0 1px hsl(var(--background)),
+    0 0 3px hsl(var(--background)),
+    0 0 6px hsl(var(--background)),
+    0 0 10px hsl(var(--background));
+}

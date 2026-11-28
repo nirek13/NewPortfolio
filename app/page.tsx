@@ -20,10 +20,21 @@ function A({ href, children }: { href: string; children: ReactNode }) {
 }
 
 /** A company named in the text, its logo in front (logos taken from each company's own site). */
-function Org({ href, logo, children }: { href: string; logo: ReactNode; children: ReactNode }) {
+function Org({
+  href,
+  logo,
+  tile = false,
+  children,
+}: {
+  href: string;
+  logo: ReactNode;
+  /** A dark, filled app-icon tile: gets a hairline edge so it holds its shape on a dark page. */
+  tile?: boolean;
+  children: ReactNode;
+}) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className="org">
-      <span className="org-logo" aria-hidden>
+      <span className={tile ? 'org-logo org-logo--tile' : 'org-logo'} aria-hidden>
         {logo}
       </span>
       <span className="ink-link">{children}</span>
@@ -39,15 +50,15 @@ export default function Home() {
     <HomeShell>
       <section className="home-intro">
         <p>
-          I&apos;m the co-founder and CTO of{' '}
-          <Org href="https://plyxl.com" logo={logo('/logos/plyxl.png')}>
+          I’m the co-founder and CTO of{' '}
+          <Org href="https://plyxl.com" logo={logo('/logos/plyxl.png')} tile>
             Plyxl
           </Org>
-          , the workspace that does the work. We&apos;re in{' '}
+          , the workspace that does the work. We’re in{' '}
           <Org href={YC_COMPANY_URL} logo={<YCMark className="h-full w-full" />}>
             Y Combinator
           </Org>
-          &apos;s W27 batch and raised $500k from YC.
+          ’s W27 batch and raised $500k from YC.
         </p>
         <p>
           Before that I was a product engineer at{' '}
@@ -62,7 +73,7 @@ export default function Home() {
         </p>
         <p>
           I scored 75/75 on the CCC in 2026 and 71/75 in 2025, and got a 1580 on the SAT{' '}
-          <span className="aside">(can&apos;t read too good)</span>.
+          <span className="aside">(can’t read too good)</span>.
         </p>
         <p className="home-small">
           You can find me on <A href="https://x.com/nirekshetty/">X</A>, <A href="https://github.com/nirek13">GitHub</A>{' '}

@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { Caveat, Fraunces, IBM_Plex_Mono, Inter } from 'next/font/google'
 import './globals.css'
 import { Analytics } from '@vercel/analytics/react'
@@ -54,8 +54,15 @@ export const metadata: Metadata = {
   },
   twitter: { card: 'summary_large_image', creator: '@nirekshetty', title: `${SITE_NAME} — ${SITE_TITLE}`, description: SITE_DESCRIPTION },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large' } },
-  keywords: ['Nirek Shetty', 'Plyxl', 'Y Combinator', 'YC W27', 'founder', 'CTO', 'Toronto'],
+  keywords: ['Nirek Shetty', 'Plyxl', 'Y Combinator', 'YC W27', 'founder', 'CTO', 'Penseum', 'Hackathons North America', 'Toronto'],
   verification: { google: '3Upqy0QipOObFiwc8ABHwLyjm6RHYSjemOWErOmt6J8' },
+}
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0a0a0a' },
+  ],
 }
 
 /**

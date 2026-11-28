@@ -7,7 +7,7 @@ export default function BooksPage() {
   return (
     <HomeShell>
       <section className="home-intro">
-        <p>Books I&apos;ve read. Hover or tap a spine to pull it off the shelf.</p>
+        <p>Books I love. Pull one off the shelf to see its cover.</p>
       </section>
       <section className="home-books" aria-label="Books">
         <Bookshelf />

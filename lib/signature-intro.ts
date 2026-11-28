@@ -8,11 +8,11 @@ export const INTRO_SESSION_KEY = 'sig-intro-seen';
 /** Minimum time the signature stays on screen, measured from its first painted frame. */
 export const INTRO_MIN_VISIBLE_MS = 2600;
 
-/** Pause after the ink finishes before the mark flies into the nav. */
+/** Pause after the ink settles before the type falls away. */
 export const INTRO_HOLD_AFTER_INK_MS = 400;
 
 /** Hard ceiling, so a browser that never fires the animation events still releases the page. */
 export const INTRO_MAX_WAIT_MS = 5000;
 
-/** Duration of the fly-to-nav exit; keep in sync with `.sig-loader-mark` transition in globals.css. */
-export const INTRO_EXIT_MS = 780;
+/** How long the exit runs: the type falls away while the overlay clears. */
+export const INTRO_EXIT_MS = 1000;
