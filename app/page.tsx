@@ -54,7 +54,7 @@ export default function Home() {
           <Org href="https://plyxl.com" logo={logo('/logos/plyxl.png')} tile>
             Plyxl
           </Org>
-          , the workspace that does the work. We’re in{' '}
+          , turning every company into an AI‑native company. We’re in{' '}
           <Org href={YC_COMPANY_URL} logo={<YCMark className="h-full w-full" />}>
             Y Combinator
           </Org>
