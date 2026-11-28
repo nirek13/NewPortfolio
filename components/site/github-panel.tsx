@@ -17,10 +17,10 @@ const GitHubCalendar = dynamic(
 
 const USER = 'nirek13';
 
-/** Five-step grayscale ramps: empty cell first, busiest cell last. */
+/** Five-step ramps, neutral up to Apple's system blue: empty cell first, busiest cell last. */
 const CAL_THEME = {
-  light: ['#ececec', '#c4c4c4', '#8a8a8a', '#4a4a4a', '#0a0a0a'],
-  dark: ['#1c1c1c', '#3b3b3b', '#6a6a6a', '#a6a6a6', '#f5f5f5'],
+  light: ['#ececf0', '#c7ddf8', '#8ebdf2', '#3d8eea', '#0071e3'],
+  dark: ['#232326', '#13365e', '#1d5aa0', '#2f7fe0', '#4ea1ff'],
 };
 
 export function GitHubPanel() {

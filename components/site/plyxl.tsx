@@ -222,9 +222,9 @@ export function PlyxlFeature() {
             className="plyxl-wordmark inline-flex items-center"
             aria-label="Plyxl"
           >
-            <SheepArt withWord className="h-8 w-auto" />
+            <SheepArt withWord className="h-7 w-auto" />
           </a>
-          <p className="mt-2.5 text-[0.92rem] font-medium leading-snug">the workspace that does the work.</p>
+          <p className="mt-2 text-[0.86rem] font-medium leading-snug">the workspace that does the work.</p>
         </div>
 
         <div className="relative shrink-0">
@@ -240,7 +240,7 @@ export function PlyxlFeature() {
             className={`plyxl-sheep ${baa ? 'is-baa' : ''}`}
             aria-label="Pet the Plyxl sheep"
           >
-            <SheepArt pupilsRef={pupilsRef} className="h-auto w-24 xl:w-28" />
+            <SheepArt pupilsRef={pupilsRef} className="h-auto w-16 xl:w-[4.5rem]" />
           </button>
         </div>
       </div>
@@ -267,10 +267,10 @@ export function PlyxlFeature() {
           </div>
         ))}
       </div>
-      <p className="mt-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-        <span>pet the sheep</span>
+      <p className="mt-2 flex items-center justify-between text-[11.5px] tabular-nums text-muted-foreground">
+        <span>Pet the sheep</span>
         <span className="tabular-nums" aria-live="polite">
-          {String(count).padStart(3, '0')} sheep counted
+          {count} sheep counted
         </span>
       </p>
       </div>

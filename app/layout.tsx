@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { Caveat, Fraunces, IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google'
+import { Caveat, Fraunces, IBM_Plex_Mono, Inter } from 'next/font/google'
 import './globals.css'
 import { Analytics } from '@vercel/analytics/react'
 import { ThemeProvider } from '@/lib/theme-context'
@@ -7,10 +7,9 @@ import { SignatureLoader } from '@/components/site/signature-loader'
 import { INTRO_ONCE_PER_SESSION, INTRO_SESSION_KEY } from '@/lib/signature-intro'
 import { PERSON_JSON_LD, SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL, YC_FOUNDER_URL } from '@/lib/site'
 
-const sans = IBM_Plex_Sans({
+const sans = Inter({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-sans',
+  variable: '--font-inter',
   display: 'swap',
 })
 

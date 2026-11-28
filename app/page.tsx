@@ -1,296 +1,75 @@
 'use client';
 
-import Image from 'next/image';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ThemeToggle } from '@/components/site/theme-toggle';
-import { Signature } from '@/components/site/signature';
-import { CommandPalette } from '@/components/site/command-palette';
-import { Bookshelf } from '@/components/site/bookshelf';
-import { SocialLinks } from '@/components/site/socials';
-import { Stage } from '@/components/site/stage';
-import { GitHubPanel } from '@/components/site/github-panel';
-import { PlyxlFeature, PlyxlMark, YCBadge } from '@/components/site/plyxl';
+import type { ReactNode } from 'react';
+import { HomeShell } from '@/components/site/home-shell';
 import { YCMark } from '@/components/site/yc-card';
-import { EXPERIENCES, NAV_ITEMS, type NavSection } from '@/lib/portfolio-data';
+import { YC_COMPANY_URL } from '@/lib/site';
 
-const NOTES = [
-  <>
-    prev. product engineer at{' '}
-    <a href="https://penseum.com" target="_blank" rel="noopener noreferrer" className="link-penseum">
-      @Penseum
+function A({ href, children }: { href: string; children: ReactNode }) {
+  const external = href.startsWith('http');
+  return (
+    <a
+      href={href}
+      className="ink-link"
+      target={external ? '_blank' : undefined}
+      rel={external ? 'noopener noreferrer' : undefined}
+    >
+      {children}
     </a>
-    , 2M+ learners.
-  </>,
-  <>
-    started{' '}
-    <a
-      href="https://hna.dev"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="link-hackathons"
-    >
-      Hackathons Canada
-    </a>{' '}
-    — <span className="link-google">Google</span>, <span className="link-microsoft">Microsoft</span>,
-    5k members.
-  </>,
-  <>
-    <a href="https://ioai-official.org" target="_blank" rel="noopener noreferrer" className="link-ioai">
-      IOAI Canada
-    </a>{' '}
-    silver.{' '}
-    <a
-      href="https://www.spaceappschallenge.org/"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="link-nasa"
-    >
-      NASA Space Apps
-    </a>{' '}
-    global nominee.
-  </>,
-];
-
-function scrollToSection(id: NavSection) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  window.history.replaceState(null, '', `#${id}`);
-}
-
-function TorontoTime() {
-  const [time, setTime] = useState<string | null>(null);
-  const [hour12, setHour12] = useState(false);
-
-  useEffect(() => {
-    const tick = () =>
-      setTime(
-        new Date().toLocaleTimeString('en-US', {
-          timeZone: 'America/Toronto',
-          hour12,
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      );
-    tick();
-    const timer = setInterval(tick, 30_000);
-    return () => clearInterval(timer);
-  }, [hour12]);
-
-  return (
-    <button
-      type="button"
-      onClick={() => setHour12((v) => !v)}
-      className="font-mono tabular-nums transition-colors hover:text-foreground"
-      aria-label="Toggle 12-hour time"
-    >
-      Toronto {time ?? '––:––'}
-    </button>
   );
 }
 
-function CopyEmail() {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText('shettynirek@gmail.com');
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      window.location.href = 'mailto:shettynirek@gmail.com';
-    }
-  };
-
+/** A company named in the text, its logo in front (logos taken from each company's own site). */
+function Org({ href, logo, children }: { href: string; logo: ReactNode; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={copy}
-      className="py-2 font-mono text-[12px] text-muted-foreground transition-colors hover:text-foreground"
-    >
-      {copied ? 'copied' : 'shettynirek@gmail.com'}
-    </button>
+    <a href={href} target="_blank" rel="noopener noreferrer" className="org">
+      <span className="org-logo" aria-hidden>
+        {logo}
+      </span>
+      <span className="ink-link">{children}</span>
+    </a>
   );
 }
 
-/**
- * One tile of the dashboard: a quiet header (index, title, optional meta on the
- * right) over its content. On phones only the active tab's tile is shown.
- */
-function Panel({
-  id,
-  index,
-  title,
-  meta,
-  className = '',
-  children,
-}: {
-  id?: NavSection;
-  index: number;
-  title: string;
-  meta?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`flex min-h-0 ${className}`}>
-      <section id={id} className="dash-panel site-section">
-        <header className="panel-head">
-          <span className="panel-index">{String(index).padStart(2, '0')}</span>
-          <h2 className="panel-title">{title}</h2>
-          {meta ? <span className="panel-meta">{meta}</span> : null}
-        </header>
-        <div className="panel-body">{children}</div>
-      </section>
-    </div>
-  );
-}
-
-/** Bottom tab bar labels for phones. */
-const TAB_LABELS: Record<NavSection, string> = {
-  about: 'About',
-  experiences: 'Work',
-  plyxl: 'Plyxl',
-  github: 'Code',
-  books: 'Books',
-};
+// eslint-disable-next-line @next/next/no-img-element
+const logo = (src: string) => <img src={src} alt="" width={16} height={16} />;
 
 export default function Home() {
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [tab, setTab] = useState<NavSection>('about');
-
-  const goTo = useCallback((id: NavSection) => {
-    setTab(id);
-    requestAnimationFrame(() => scrollToSection(id));
-  }, []);
-
-  useEffect(() => {
-    const hash = window.location.hash.replace('#', '') as NavSection;
-    if (NAV_ITEMS.some((item) => item.id === hash)) goTo(hash);
-  }, [goTo]);
-
-  /** hides a tile on phones unless its tab is open; desktop always shows every tile */
-  const onTab = (id: NavSection) => (tab === id ? '' : 'max-lg:hidden');
-
   return (
-    <Stage>
-      <header className="sticky top-0 z-50">
-        <nav className="dash-bar" aria-label="Site">
-          <div className="mx-auto flex h-12 max-w-[80rem] items-center justify-between px-4 sm:px-6">
-            <button
-              type="button"
-              onClick={() => goTo('about')}
-              className="-ml-1 flex items-center p-1"
-              aria-label="Nirek Shetty — back to top"
-            >
-              <Signature data-sig-target className="h-[22px] w-auto" aria-hidden="true" />
-            </button>
-            <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
-              <button
-                type="button"
-                onClick={() => setCmdOpen(true)}
-                className="hidden font-mono transition-colors hover:text-foreground lg:inline"
-              >
-                ⌘K
-              </button>
-              <ThemeToggle />
-            </div>
-          </div>
-        </nav>
-      </header>
-
-      <main className="dash-main relative z-10 mx-auto max-w-[80rem] px-3 pt-3 sm:px-5">
-        <div className="dash-grid">
-          <Panel id="about" index={1} title="About" meta={<TorontoTime />} className={`lg:col-span-5 ${onTab('about')}`}>
-            <h1 className="font-display text-[2.3rem] font-medium leading-[0.95] sm:text-[2.6rem]">
-              Nirek Shetty
-            </h1>
-            <p className="mt-3 text-[0.98rem] leading-relaxed text-foreground/90">
-              Co-founder &amp; CTO of{' '}
-              <a href="https://plyxl.com" target="_blank" rel="noopener noreferrer" className="link-plyxl plyxl-inline">
-                <PlyxlMark />
-                Plyxl
-              </a>{' '}
-              <YCBadge batch="W27" className="is-small align-[0.12em]" />
-            </p>
-
-            <ul className="mt-4 list-none space-y-1.5 text-[0.86rem] leading-relaxed text-foreground/75 lg:text-[0.82rem]">
-              {NOTES.map((item, i) => (
-                <li key={i} className="tight-list-item">
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="panel-foot">
-              <CopyEmail />
-              <SocialLinks className="-mr-2 flex items-center" />
-            </div>
-          </Panel>
-
-          <Panel id="experiences" index={2} title="Experience" className={`lg:col-span-3 ${onTab('experiences')}`}>
-            {EXPERIENCES.map((exp) => {
-              const body = (
-                <>
-                  <p className="flex min-w-0 items-center gap-2 text-[0.88rem] leading-snug">
-                    {exp.logo ? (
-                      <Image src={exp.logo} alt="" width={16} height={16} className="h-4 w-4 shrink-0 rounded-[22%]" />
-                    ) : null}
-                    <span className="font-medium">{exp.org}</span>
-                    <span className="truncate text-muted-foreground">{exp.role}</span>
-                  </p>
-                  {exp.yc ? (
-                    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
-                      <YCMark className="h-3 w-3" />
-                      {exp.yc.toLowerCase()}
-                    </span>
-                  ) : exp.period ? (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{exp.period}</span>
-                  ) : null}
-                </>
-              );
-
-              return exp.href ? (
-                <a key={exp.org} href={exp.href} target="_blank" rel="noopener noreferrer" className="exp-row is-link">
-                  {body}
-                </a>
-              ) : (
-                <div key={exp.org} className="exp-row">
-                  {body}
-                </div>
-              );
-            })}
-          </Panel>
-
-          <Panel id="plyxl" index={3} title="Plyxl" className={`lg:col-span-4 lg:col-start-6 lg:row-start-1 ${onTab('plyxl')}`}>
-            <PlyxlFeature />
-          </Panel>
-
-          <Panel id="github" index={4} title="Code" className={`lg:col-span-7 ${onTab('github')}`}>
-            <GitHubPanel />
-          </Panel>
-
-          <Panel id="books" index={5} title="Reading" className={`lg:col-span-5 ${onTab('books')}`}>
-            <Bookshelf compact />
-          </Panel>
-        </div>
-      </main>
-
-      <nav className="mob-tabs lg:hidden" aria-label="Sections">
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => goTo(item.id)}
-            aria-current={tab === item.id ? 'page' : undefined}
-            className="mob-tab"
-          >
-            {TAB_LABELS[item.id]}
-          </button>
-        ))}
-      </nav>
-
-      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} onNavigate={goTo} />
-    </Stage>
+    <HomeShell>
+      <section className="home-intro">
+        <p>
+          I&apos;m the co-founder and CTO of{' '}
+          <Org href="https://plyxl.com" logo={logo('/logos/plyxl.png')}>
+            Plyxl
+          </Org>
+          , the workspace that does the work. We&apos;re in{' '}
+          <Org href={YC_COMPANY_URL} logo={<YCMark className="h-full w-full" />}>
+            Y Combinator
+          </Org>
+          &apos;s W27 batch and raised $500k from YC.
+        </p>
+        <p>
+          Before that I was a product engineer at{' '}
+          <Org href="https://penseum.com" logo={logo('/logos/penseum.png')}>
+            Penseum
+          </Org>
+          , shipping to 2M+ learners, and started{' '}
+          <Org href="https://hna.dev" logo={logo('/logos/hna.svg')}>
+            Hackathons North America
+          </Org>
+          , now 6k members.
+        </p>
+        <p>
+          I scored 75/75 on the CCC in 2026 and 71/75 in 2025, and got a 1580 on the SAT{' '}
+          <span className="aside">(can&apos;t read too good)</span>.
+        </p>
+        <p className="home-small">
+          You can find me on <A href="https://x.com/nirekshetty/">X</A>, <A href="https://github.com/nirek13">GitHub</A>{' '}
+          and <A href="https://www.linkedin.com/in/nirekshetty/">LinkedIn</A>, or reach me via{' '}
+          <A href="mailto:shettynirek@gmail.com">email</A>.
+        </p>
+      </section>
+    </HomeShell>
   );
 }
