@@ -5,8 +5,8 @@ export const INTRO_ONCE_PER_SESSION = false;
 
 export const INTRO_SESSION_KEY = 'sig-intro-seen';
 
-/** Minimum time the signature stays on screen, measured from its first painted frame. */
-export const INTRO_MIN_VISIBLE_MS = 2600;
+/** Shortest the whole intro runs, from when the scene opens. A click always skips it. */
+export const INTRO_MIN_VISIBLE_MS = 2900;
 
 /** Pause after the ink settles before the type falls away. */
 export const INTRO_HOLD_AFTER_INK_MS = 400;

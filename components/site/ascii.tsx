@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { cloudArt, NOISE, type CloudArt, type CloudKind } from '@/components/site/ascii-light';
+import { BAYER, makeGlyphs } from '@/components/site/ascii-type';
+import { makeWater } from '@/components/site/ascii-water';
 
 function reducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -30,6 +33,12 @@ const islandY = (x: number) => 576 + Math.sin(x / 95) * 5 + Math.sin(x / 37) * 1
 /** The part that must always be in frame when it fits: the dome to the Bay Bridge. */
 const KEEP_A = 540;
 const KEEP_B = 1970;
+
+/** How far the skyline reaches above the water: most of it, and the CN Tower, which stands at `CN.a`-`CN.b`. */
+const ROOFS = 206;
+const CN = { a: 676, b: 728, h: 258 };
+/** The least a scene unit may shrink to, in css px; past that the page scrolls instead. */
+const MIN_S = 0.42;
 
 /** Small deterministic random, so the condos stand in the same place every visit. */
 function seeded(seed: number) {
@@ -186,10 +195,10 @@ const TREE = 10, ROAD = 11, HULL = 12, MOON = 13, CIRRUS = 14, SAIL = 15;
 const CLOUD_LIT = 16, CLOUD_SHADE = 17, BAND = 18, FIN = 19, BACK = 20, PATH = 21, STONE = 22, BALLOON = 23;
 const RAMPS = [
   ' ..·', //          sky
-  ' .·:-~', //        cloud, haze, snow
+  ' .·:;+', //        cloud, haze, snow
   ' .·:;=+#%@', //    stone and concrete, punched windows
   ' .:=+*', //        lit windows
-  ' .-~~≈', //        water
+  ' ··-~≈', //        water
   ' .,;;"', //        grass
   ' .·:+#', //        curtain-wall grid
   ' .:|I#', //        steel
@@ -201,8 +210,8 @@ const RAMPS = [
   ' .:o0@', //        moon, sun
   ' .-~', //          cirrus
   ' .:/|', //         sails
-  " .·'°o", //        sunlit cloud tops
-  ' .·:;', //         cloud undersides
+  ' .·:;', //         sunlit cloud tops
+  ' .·:;+', //        cloud undersides
   ' .-=≡', //         banded façades
   ' .:!|', //         finned façades
   ' ..·:;', //        the hazy back row
@@ -210,14 +219,14 @@ const RAMPS = [
   ' .:=#', //         seawall and rocks
   ' .:oO@', //        a balloon
 ];
+/** How much natural grain a material has: leaves most, then grass, stone and concrete. */
+const GRAIN = new Float32Array(32);
+GRAIN[TREE] = 0.5;
+GRAIN[GRASS] = 0.13;
+GRAIN[STONE] = 0.22;
+GRAIN[PATH] = 0.1;
+GRAIN[STEEL] = GRAIN[BLDG] = 0.05;
 const RAMP_CODES = RAMPS.map((r) => Array.from(r, (c) => c.charCodeAt(0)));
-
-/** How a material's outline is drawn: 1 like a building (| - / \), 2 like a cloud (( ) . `), 3 like a hillside (/ \ -). */
-const EDGE = new Uint8Array(32);
-for (const m of [BLDG, GLASS, BAND, FIN, BACK, HULL, STONE]) EDGE[m] = 1;
-for (const m of [CLOUD, CLOUD_LIT, CLOUD_SHADE, BALLOON]) EDGE[m] = 2;
-EDGE[GRASS] = 3;
-EDGE[PATH] = 3;
 
 const mix = (a: Ink, b: Ink, k: number, m = a[4]): Ink => [
   Math.round(a[0] + (b[0] - a[0]) * k),
@@ -331,17 +340,53 @@ function deepen(base: Palette, shade = 0.74, ink = 1.25, sat = 1.45): Palette {
   return out as Palette;
 }
 
-const DAY: Palette = deepen(DAY_SOFT);
+/**
+ * The day's final colours: everything taken down to the muted range a camera
+ * sees through a little haze, and the materials named one by one. Concrete,
+ * limestone and blue-grey glass carry the city; only the landmarks keep a hue.
+ */
+const DAY: Palette = {
+  ...deepen(DAY_SOFT, 0.8, 1.5, 0.6),
+  sky: [[0, [214, 228, 242, 0, SKY]], [0.42, [206, 223, 240, 0.02, SKY]], [0.7, [184, 208, 232, 0.3, SKY]], [0.9, [190, 210, 228, 0.5, SKY]], [1, [222, 222, 218, 0.6, SKY]]],
+  overcast: [200, 206, 214, 0.34, SKY],
+  back: [172, 186, 202, 0.62, BACK], hillFar: [164, 182, 200, 0.5, CLOUD], far: [160, 172, 186, 0.6, BLDG],
+  bldgLight: [178, 180, 182, 0.9, BLDG], bldgDark: [84, 94, 110, 0.92, BLDG],
+  fcp: [196, 196, 194, 0.94, FIN], td: [48, 52, 60, 0.96, GLASS], scotia: [140, 84, 72, 0.94, BLDG], cc: [170, 162, 148, 0.94, BLDG],
+  rbc: [160, 136, 92, 0.94, GLASS], cibc: [108, 134, 158, 0.94, GLASS], one: [112, 118, 128, 0.94, FIN], cityplace: [116, 142, 152, 0.94, GLASS],
+  ltower: [160, 168, 178, 0.94, BAND], aura: [124, 138, 156, 0.94, BAND], shangri: [98, 122, 146, 0.94, GLASS],
+  sfPale: [166, 174, 182, 0.94, GLASS], sfDark: [74, 68, 68, 0.95, GLASS], sfWarm: [184, 172, 152, 0.94, BLDG], salesCrown: [146, 156, 168, 0.94, GLASS],
+  mats: [
+    [146, 110, 94, 0.94, BLDG], [184, 172, 150, 0.94, BLDG], [118, 140, 152, 0.94, GLASS], [150, 144, 138, 0.94, FIN], [170, 172, 174, 0.94, BLDG],
+    [128, 140, 156, 0.94, BAND], [190, 182, 166, 0.94, BLDG], [126, 144, 148, 0.94, GLASS], [108, 130, 154, 0.94, GLASS], [148, 154, 162, 0.94, BLDG],
+  ],
+  shops: [[134, 92, 82, 0.9, BLDG], [98, 116, 112, 0.9, BLDG], [160, 140, 106, 0.9, BLDG], [108, 108, 120, 0.9, BLDG]],
+  houses: [[226, 216, 196, 0.96, BLDG], [168, 186, 180, 0.96, BLDG], [206, 172, 156, 0.96, BLDG], [236, 232, 222, 0.96, BLDG], [156, 174, 194, 0.96, BLDG], [222, 204, 160, 0.96, BLDG]],
+  dome: [196, 200, 204, 0.94, BLDG], rib: [150, 156, 164, 0.9, STEEL], domeBase: [150, 152, 154, 0.94, BLDG], domeBand: [92, 100, 112, 0.94, BLDG],
+  cn: [160, 158, 154, 0.95, STEEL], cnGlass: [62, 72, 86, 0.96, GLASS], antenna: [128, 130, 134, 0.85, STEEL],
+  ggb: [192, 70, 44, 0.97, STEEL], ggbCable: [184, 78, 54, 0.9, STEEL], ggbDeck: [160, 62, 42, 0.95, BLDG],
+  bay: [134, 142, 152, 0.85, STEEL], sutro: [172, 110, 100, 0.8, STEEL],
+  hill: [128, 138, 98, 0.9, GRASS], tree: [74, 96, 58, 0.96, TREE], treeLit: [122, 142, 82, 0.96, TREE], treeShade: [42, 60, 44, 0.96, TREE], trunk: [84, 72, 60, 0.95, STEEL],
+  grass: [126, 146, 88, 0.92, GRASS], grassDark: [88, 108, 64, 0.94, GRASS], sand: [176, 164, 138, 0.9, GRASS], path: [204, 196, 178, 0.92, PATH],
+  stone: [158, 154, 146, 0.94, STONE], stoneDark: [104, 102, 98, 0.94, STONE], pier: [142, 136, 126, 0.94, BLDG], ferryBldg: [190, 182, 164, 0.94, BLDG],
+  street: [128, 130, 134, 0.92, ROAD], road: [146, 148, 150, 0.94, ROAD], bench: [94, 82, 70, 0.9, STEEL],
+  waterFar: [150, 176, 196, 0.86, WATER], waterNear: [84, 122, 152, 0.94, WATER], ripple: [112, 146, 172, 0.92, WATER], wake: [222, 232, 238, 0.9, WATER],
+  hull: [54, 64, 80, 0.95, HULL], hullStripe: [130, 74, 66, 0.92, HULL], cabin: [226, 228, 228, 0.95, HULL], ferryWin: [70, 82, 98, 0.94, WIN],
+  sail: [226, 224, 216, 0.95, SAIL], sailLit: [248, 246, 240, 0.97, SAIL],
+  sun: [255, 219, 146, 1, SKY], sunRay: [255, 226, 168, 1, SKY],
+  streetcar: [168, 58, 48, 0.95, HULL], streetcarWin: [70, 82, 98, 0.94, WIN], flag: [176, 60, 52, 0.9, BLDG],
+  balloonA: [160, 92, 78, 0.95, BALLOON], balloonB: [214, 202, 180, 0.95, BALLOON],
+};
 
 const NIGHT: Palette = {
-  sky: [[0, [34, 40, 86, 0.06, SKY]], [0.5, [48, 54, 104, 0.03, SKY]], [0.85, [56, 60, 112, 0.05, SKY]], [1, [100, 88, 128, 0.11, SKY]]],
+  // deep blue overhead, then the glow a city throws up along its horizon
+  sky: [[0, [20, 26, 44, 0.3, SKY]], [0.45, [22, 28, 48, 0.4, SKY]], [0.72, [34, 38, 58, 0.62, SKY]], [0.9, [66, 56, 66, 0.72, SKY]], [1, [104, 78, 68, 0.74, SKY]]],
   overcast: [52, 56, 80, 0.07, SKY], milky: [96, 92, 140, 0.1, SKY],
   cloud: [70, 76, 116, 0.12, CLOUD], cloudDark: [58, 62, 88, 0.2, CLOUD], cloudLit: [118, 124, 164, 0.2, CLOUD_LIT],
   cloudShade: [48, 52, 80, 0.1, CLOUD_SHADE], stratus: [60, 64, 94, 0.14, CLOUD], cirrus: [72, 80, 124, 0.2, CIRRUS],
   fog: [92, 98, 126, 0.2, CLOUD],
   bldgLight: [64, 74, 116, 0.3, BLDG], bldgDark: [52, 60, 100, 0.36, BLDG], back: [44, 50, 86, 0.14, BACK],
   fcp: [78, 86, 120, 0.26, FIN], td: [36, 40, 62, 0.16, GLASS], scotia: [84, 66, 92, 0.26, BLDG],
-  cc: [70, 76, 108, 0.24, BLDG], rbc: [150, 120, 80, 0.4, GLASS], cibc: [66, 84, 126, 0.3, GLASS], one: [64, 72, 112, 0.28, FIN],
+  cc: [70, 76, 108, 0.24, BLDG], rbc: [104, 88, 70, 0.4, GLASS], cibc: [66, 84, 126, 0.3, GLASS], one: [64, 72, 112, 0.28, FIN],
   cityplace: [60, 82, 104, 0.28, GLASS], ltower: [80, 86, 118, 0.3, BAND], aura: [70, 76, 112, 0.3, BAND], shangri: [62, 78, 118, 0.3, GLASS],
   sfPale: [80, 88, 122, 0.32, GLASS], sfDark: [40, 44, 68, 0.2, GLASS], sfWarm: [88, 86, 110, 0.3, BLDG], far: [48, 56, 90, 0.2, BLDG],
   winWarm: [248, 192, 108, 0.92, WIN], winCool: [218, 218, 226, 0.86, WIN], winGold: [228, 182, 98, 0.8, WIN], winTd: [150, 160, 186, 0.5, WIN],
@@ -364,7 +409,7 @@ const NIGHT: Palette = {
   wake: [84, 100, 146, 0.32, WATER], sail: [92, 98, 128, 0.3, SAIL], sailLit: [116, 120, 150, 0.32, SAIL], mastLight: [236, 226, 200, 0.9, LIGHT],
   cargo: [[96, 72, 76, 0.3, HULL], [66, 78, 98, 0.3, HULL], [96, 90, 82, 0.3, HULL], [78, 74, 92, 0.3, HULL]],
   cargoHull: [56, 54, 70, 0.3, HULL], balloonA: [0, 0, 0, 0, SKY], balloonB: [0, 0, 0, 0, SKY], basket: [0, 0, 0, 0, SKY],
-  moon: [236, 230, 208, 0.92, MOON], mare: [196, 192, 178, 0.72, MOON], sun: [0, 0, 0, 0, SKY], sunRay: [0, 0, 0, 0, SKY],
+  moon: [236, 230, 208, 0.92, MOON], mare: [217, 211, 192, 0.91, MOON], sun: [0, 0, 0, 0, SKY], sunRay: [0, 0, 0, 0, SKY],
   rain: [106, 120, 156], snow: [212, 218, 236], bolt: [236, 228, 196], red: [222, 84, 72], bird: [0, 0, 0],
   car: [236, 228, 204], tail: [206, 84, 74], trail: [0, 0, 0], bg: [10, 10, 10],
   people: [[120, 122, 146], [140, 120, 126], [112, 126, 150], [126, 130, 128]],
@@ -423,20 +468,16 @@ const TORONTO: Tower[] = [
   { x: 1136, w: 12, h: 24, d: 0.46, fac: 'punched' },
 ];
 
-/** Behind the dome: the Ritz-Carlton's slanted top and the ICE condos. */
-const TORONTO_BACK: Tower[] = [
-  { x: 586, w: 16, h: 112, d: 0.4, back: true, fac: 'curtain' },
-  { x: 606, w: 14, h: 98, d: 0.4, back: true, fac: 'curtain' },
-  { x: 640, w: 18, h: 124, d: 0.4, back: true, fac: 'punched', crown: 'slant' },
-];
+/** The gap behind the dome, left open for North York's towers (see `paintNorthYork`). */
+const NORTH_YORK = { a: 548, b: 686 };
 
 /** San Francisco's downtown, around the pyramid and the Salesforce Tower (drawn on their own). */
 const SANFRAN: Tower[] = [
   { x: 1745, w: 12, h: 48, d: 0.5, kind: 'sfWarm', fac: 'punched' },
-  { x: 1758, w: 16, h: 66, d: 0.5, kind: 'sfWarm', fac: 'punched' },
-  { x: 1818, w: 14, h: 92, d: 0.5, kind: 'sfPale', fac: 'banded' },
-  { x: 1834, w: 18, h: 118, d: 0.8, kind: 'sfDark', fac: 'curtain', plain: true }, //                 555 California
-  { x: 1854, w: 12, h: 84, d: 0.5, kind: 'sfWarm', fac: 'punched' },
+  { x: 1758, w: 14, h: 62, d: 0.5, kind: 'sfWarm', fac: 'punched' },
+  { x: 1821, w: 12, h: 74, d: 0.5, kind: 'sfPale', fac: 'banded', plain: true },
+  { x: 1835, w: 20, h: 126, d: 0.8, kind: 'sfDark', fac: 'curtain', plain: true }, //                 555 California
+  { x: 1856, w: 10, h: 78, d: 0.5, kind: 'sfWarm', fac: 'punched' },
   { x: 1898, w: 20, h: 130, d: 0.5, kind: 'sfPale', fac: 'curtain', crown: 'slope', plain: true }, // 181 Fremont
   { x: 1921, w: 16, h: 128, d: 0.5, kind: 'sfPale', fac: 'curtain', crown: 'taper', plain: true }, // Millennium Tower
   { x: 1940, w: 16, h: 80, d: 0.5, kind: 'sfWarm', fac: 'banded' },
@@ -484,29 +525,41 @@ function towersBack(left: number, right: number): Tower[] {
     const core = smooth(1 - Math.abs(x - 900) / 520);
     const f = Math.exp(-Math.max(0, 466 - x) / 900);
     return [30 + core * 40, (60 + core * 120) * (0.5 + f * 0.5)];
-  }, undefined, true);
-  const sfb = right > 1720 && left < 2000 ? condos(Math.max(left, 1720), Math.min(right, 1995), 911, () => [44, 120], 'sfPale', true) : [];
-  return [...tor, ...TORONTO_BACK, ...sfb].filter((t) => t.x + t.w > left - 40 && t.x < right + 40);
+  }, undefined, true).filter((t) => t.x + t.w < NORTH_YORK.a || t.x > NORTH_YORK.b);
+  const sfb = right > 1720 && left < 2000 ? condos(Math.max(left, 1720), Math.min(right, 1995), 911, () => [44, 120], 'sfPale', true).filter((t) => t.x >= 1776).map((t) => (t.x < 1822 && t.x + t.w > 1776 ? { ...t, h: Math.min(t.h, 62), plain: true, crown: undefined } : t)) : [];
+  return [...tor, ...sfb].filter((t) => t.x + t.w > left - 40 && t.x < right + 40);
 }
 
 /** The ridge line of San Francisco's hills, and the East Bay hills far behind. */
 const hillY = (x: number) => {
   const bump = (c: number, r: number, h: number) => h * smooth(1 - Math.abs(x - c) / r);
   const base = x > 1450 && x < 1990 ? 8 * smooth((x - 1450) / 30) * smooth((1990 - x) / 30) : 0;
-  return SHORE - Math.max(base, bump(1490, 70, 28), bump(1625, 150, 96), bump(1738, 46, 42));
+  return SHORE - Math.max(base, bump(1480, 62, 43), bump(1532, 66, 37), bump(1625, 150, 96), bump(1738, 46, 42));
+};
+/** The Marin Headlands, where the Golden Gate comes ashore in the north. */
+const headY = (x: number) => {
+  const swell = (c: number, l: number, r: number, h: number) => h * smooth(1 - (x < c ? (c - x) / l : (x - c) / r)) ** 0.85;
+  return SHORE - Math.max(swell(1143, 62, 66, 45), swell(1106, 24, 40, 19), swell(1178, 34, 28, 19)) - (x > 1090 && x < 1200 ? Math.sin(x / 4.3) * 0.5 + Math.sin(x / 9) * 0.8 : 0);
 };
 const farHillY = (x: number) => SHORE - smooth((x - 1880) / 160) * (36 + 16 * Math.sin(x / 170) + 8 * Math.sin(x / 63));
 
 const GG = { a: 1158, t1: 1215, t2: 1405, b: 1462, top: 352, deck: 440 };
 const BAY = { from: 1968, to: 2760, deck: 448, towers: [2030, 2130, 2240, 2340], selfTower: 2520 };
-const GARDINER = { y: SHORE - 22, end: 1150 };
+/** Where Toronto's waterfront gives way to the headland the bridge springs from. */
+const QUAY_END = 1104;
+const GARDINER = { y: SHORE - 22, end: QUAY_END };
 const LAMP_GAP = 120;
 
 type View = {
-  left: number; right: number; top: number;
-  kx: number; ky: number; ox: number; oy: number;
-  cols: number; rows: number; cw: number; ch: number; s: number;
+  left: number; right: number; top: number; // the screen's edges, in scene units
+  s: number; //      css px per scene unit
+  px: number; //     one css px, in scene units
+  width: number; height: number; // css px
+  quiet?: { x0: number; x1: number; y1: number }; // the text column: the skyline stands below it, and whatever is in the sky goes around it
 };
+
+/** Where a canvas sits on the screen: its resolution, and how far down its top edge is in css px. */
+type Frame = { res: number; y: number };
 
 type Pen = {
   ctx: CanvasRenderingContext2D;
@@ -517,19 +570,42 @@ type Pen = {
   poly: (k: Ink, pts: number[]) => void;
   line: (k: Ink, pts: number[], w: number) => void;
   clipDisc: (x: number, y: number, r: number) => void;
+  /** A fill running from one ink at the top to another at the foot. */
+  fade: (k0: Ink, k1: Ink, x: number, y: number, w: number, h: number) => void;
+  /** A soft round light, strongest in the middle. */
+  glow: (k: Ink, x: number, y: number, r: number, a: number, hold?: number) => void;
+  cloud: (art: CloudArt, x: number, y: number, w: number, h: number) => void;
+  pass: Pass;
+  /** Nearest sample edge, so straight-sided things stay crisp and repeat evenly. */
+  gx: (x: number) => number;
+  gy: (y: number) => number;
+  ux: number; uy: number;
   kx: number; ky: number; ox: number; oy: number;
 };
 
-/** Drawing helpers in scene units. Rects snap to the sample grid so thin things never vanish. */
-function makePen(ctx: CanvasRenderingContext2D, pass: 0 | 1, V: View): Pen {
-  const X = (x: number) => x * V.kx + V.ox;
-  const Y = (y: number) => y * V.ky + V.oy;
+/** What a pen lays down: 0 colour only, 1 density + material, 2 the two together, as see-through colour. */
+type Pass = 0 | 1 | 2;
+
+/**
+ * Drawing helpers in scene units. A still layer's rects snap to whole pixels,
+ * so edges are crisp and thin things never vanish; anything that moves is
+ * drawn `free`, so it can glide between them.
+ */
+function makePen(ctx: CanvasRenderingContext2D, pass: Pass, V: View, F: Frame, free = false): Pen {
+  const kx = V.s * F.res;
+  const ky = kx;
+  const ox = -V.left * kx;
+  const oy = -V.top * ky - F.y * F.res;
+  const X = (x: number) => x * kx + ox;
+  const Y = (y: number) => y * ky + oy;
   const css = (k: Ink) =>
+    pass === 2 ? `rgba(${k[0]},${k[1]},${k[2]},${clamp01(k[3])})` :
     pass === 0 ? `rgb(${k[0]},${k[1]},${k[2]})` : `rgb(${Math.round(clamp01(k[3]) * 255)},${k[4] * 8},0)`;
   const snap = (x: number, y: number, w: number, h: number) => {
+    if (free) return [X(x), Y(y), w * kx, h * ky] as const;
     const x0 = Math.round(X(x));
     const y0 = Math.round(Y(y));
-    return [x0, y0, Math.max(x0 + 1, Math.round(X(x + w))) - x0, Math.max(y0 + 1, Math.round(Y(y + h))) - y0] as const;
+    return [x0, y0, Math.max(x0 + F.res, Math.round(X(x + w))) - x0, Math.max(y0 + F.res, Math.round(Y(y + h))) - y0] as const;
   };
   const rect = (k: Ink, x: number, y: number, w: number, h: number) => {
     ctx.fillStyle = css(k);
@@ -537,10 +613,10 @@ function makePen(ctx: CanvasRenderingContext2D, pass: 0 | 1, V: View): Pen {
   };
   const clear = (x: number, y: number, w: number, h: number) => ctx.clearRect(...snap(x, y, w, h));
   const disc = (k: Ink, x: number, y: number, rx: number, ry = rx, a0 = 0, a1 = Math.PI * 2) => {
-    if (rx * V.kx < 0.8 && ry * V.ky < 0.8) return rect(k, x - rx, y - ry, rx * 2, ry * 2);
+    if (rx * kx < 0.8 && ry * ky < 0.8) return rect(k, x - rx, y - ry, rx * 2, ry * 2);
     ctx.fillStyle = css(k);
     ctx.beginPath();
-    ctx.ellipse(X(x), Y(y), Math.max(0.5, rx * V.kx), Math.max(0.5, ry * V.ky), 0, a0, a1);
+    ctx.ellipse(X(x), Y(y), Math.max(0.5, rx * kx), Math.max(0.5, ry * ky), 0, a0, a1);
     ctx.fill();
   };
   const path = (pts: number[]) => {
@@ -556,17 +632,35 @@ function makePen(ctx: CanvasRenderingContext2D, pass: 0 | 1, V: View): Pen {
   };
   const line = (k: Ink, pts: number[], w: number) => {
     ctx.strokeStyle = css(k);
-    ctx.lineWidth = Math.max(1, w * V.kx);
+    ctx.lineWidth = Math.max(free ? 1 : F.res, w * kx);
     path(pts);
     ctx.stroke();
   };
   const clipDisc = (x: number, y: number, r: number) => {
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(X(x), Y(y), r * V.kx, r * V.ky, 0, 0, Math.PI * 2);
+    ctx.ellipse(X(x), Y(y), r * kx, r * ky, 0, 0, Math.PI * 2);
     ctx.clip();
   };
-  return { ctx, css, rect, clear, disc, poly, line, clipDisc, kx: V.kx, ky: V.ky, ox: V.ox, oy: V.oy };
+  const fade = (k0: Ink, k1: Ink, x: number, y: number, w: number, h: number) => {
+    const g = ctx.createLinearGradient(0, Y(y), 0, Y(y + h));
+    g.addColorStop(0, css(k0));
+    g.addColorStop(1, css(k1));
+    ctx.fillStyle = g;
+    ctx.fillRect(...snap(x, y, w, h));
+  };
+  const glow = (k: Ink, x: number, y: number, r: number, a: number, hold = 1) => {
+    const g = ctx.createRadialGradient(X(x), Y(y), 0, X(x), Y(y), r * kx);
+    const c = pass !== 1 ? `${k[0]},${k[1]},${k[2]}` : `255,${k[4] * 8},0`;
+    for (const [o, v] of [[0, 1], [0.15, 0.72], [0.35, 0.36], [0.6, 0.12], [1, 0]]) g.addColorStop(o, `rgba(${c},${pass === 0 ? Math.min(1, v * a * hold) : v * a})`); // over a bare sky the hue has to hold to the rim
+    ctx.fillStyle = g;
+    ctx.fillRect(X(x - r), Y(y - r), 2 * r * kx, 2 * r * ky);
+  };
+  const cloud = (art: CloudArt, x: number, y: number, w: number, h: number) =>
+    ctx.drawImage(art[pass === 1 ? 1 : 0], X(x - w / 2), Y(y - h / 2), w * kx, h * ky);
+  const gx = (x: number) => V.left + Math.round((x - V.left) / V.px) * V.px;
+  const gy = (y: number) => V.top + Math.round((y - V.top) / V.px) * V.px;
+  return { ctx, css, rect, clear, disc, poly, line, clipDisc, fade, glow, cloud, pass, gx, gy, ux: V.px, uy: V.px, kx, ky, ox, oy };
 }
 
 /** A sagging cable from one point to another, as a polyline. */
@@ -583,27 +677,35 @@ function cable(x0: number, y0: number, x1: number, y1: number, sag: number) {
 function skyMarks(V: View) {
   const span = V.right - V.left;
   const skyH = SHORE - V.top;
+  // where there's no room beside the text, they hang in the gap between it and the skyline
+  const q = V.quiet;
+  const tight = q ? V.left + span * 0.13 + 60 > q.x0 : V.width < 700;
+  const low = Math.max(V.top + skyH * 0.7, (q?.y1 ?? V.top) + 24);
   return {
-    body: { x: V.left + span * 0.84, y: V.top + skyH * 0.2 },
+    moon: { x: V.left + span * 0.84, y: tight ? low : V.top + skyH * 0.2 },
+    // the sun is on the left, the side every lit face is on
+    sun: { x: V.left + span * (tight ? 0.8 : 0.13), y: tight ? low : V.top + skyH * 0.22 },
     milky: { x0: V.left + span * 0.02, y0: V.top + skyH * 0.78, x1: V.left + span * 0.98, y1: V.top + skyH * 0.04, w: skyH * 0.1 },
   };
 }
 
-type Flicker = { x: number; y: number; ink: Ink; phase: number };
+type Flicker = { x: number; y: number; w: number; h: number; ink: Ink; phase: number };
 type Scene = { towers: Tower[]; flicker: Flicker[] };
 
-/** The sky (layer 0): a gradient per strip, greyed where it is overcast; the Milky Way; the sun or the moon. */
+/** The sky (layer 0): left as clean page, its gradient only tinting what blends into it, plus the sun or the moon. */
 function paintSky(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: Weather) {
-  const STRIP = 16;
+  const STRIP = 4;
   const skyH = SHORE - V.top;
   for (let x = Math.floor(V.left / STRIP) * STRIP; x < V.right; x += STRIP) {
-    const w = localWeather(to, sf, x + STRIP / 2);
+    // the two cities' skies melt into each other across the whole width, so no edge shows behind the words
+    const u = smooth(0.1 + (0.8 * (x - V.left)) / (V.right - V.left));
+    const w = localWeather(to, sf, 1170 + 320 * u);
     const grey = Math.min(0.85, smooth((w.cloud - 0.45) / 0.55) * 0.75 + w.fog * 0.35 + w.rain * 0.2 + w.snow * 0.2);
-    const g = p.ctx.createLinearGradient(0, V.top * V.ky + V.oy, 0, SHORE * V.ky + V.oy);
+    const g = p.ctx.createLinearGradient(0, V.top * p.ky + p.oy, 0, SHORE * p.ky + p.oy);
     for (const [o, k] of P.sky) g.addColorStop(o, p.css(mix(k, P.overcast, grey, SKY)));
     p.ctx.fillStyle = g;
-    const x0 = Math.round(x * V.kx + V.ox);
-    p.ctx.fillRect(x0, 0, Math.round((x + STRIP) * V.kx + V.ox) - x0, Math.ceil(SHORE * V.ky + V.oy) + 1);
+    const x0 = Math.round(x * p.kx + p.ox);
+    p.ctx.fillRect(x0, 0, Math.round((x + STRIP) * p.kx + p.ox) - x0, Math.ceil(SHORE * p.ky + p.oy) + 1);
   }
   const marks = skyMarks(V);
   const skyAt = (y: number) => {
@@ -616,43 +718,13 @@ function paintSky(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: 
     return P.sky[P.sky.length - 1][1];
   };
 
-  // at night the downtowns light the low sky from below, a warm haze
-  if (night) {
-    for (const [gx, gy, rx, ry] of [[860, SHORE - 110, 430, 150], [1860, SHORE - 100, 230, 120]]) {
-      if (gx + rx < V.left || gx - rx > V.right) continue;
-      for (const [k, sc] of [[0.25, 1], [0.45, 0.66], [0.6, 0.4]]) {
-        const base = skyAt(gy);
-        p.disc(mix(base, dense(P.cityGlow, base[3] + P.cityGlow[3] * k, SKY), k, SKY), gx, gy + ry * 0.4, rx * sc, ry * sc);
-      }
-    }
-  }
-
-  // the Milky Way: a faint, uneven band of haze across the sky (its stars are set per frame)
-  const avg = { cloud: (to.cloud + sf.cloud) / 2, fog: (to.fog + sf.fog) / 2 };
-  if (night && avg.cloud < 0.7 && avg.fog < 0.5) {
-    const { x0, y0, x1, y1, w } = marks.milky;
-    const rnd = seeded(77);
-    for (let i = 0; i < 70; i++) {
-      const u = i / 70 + rnd() * 0.014;
-      const off = (rnd() - 0.5) * w * 0.9;
-      const nx = -(y1 - y0);
-      const ny = x1 - x0;
-      const len = Math.hypot(nx, ny);
-      const cx = x0 + (x1 - x0) * u + (nx / len) * off;
-      const cy = y0 + (y1 - y0) * u + (ny / len) * off;
-      const base = skyAt(cy);
-      p.disc(mix(base, P.milky, 0.35 + rnd() * 0.4, SKY), cx, cy, w * (0.35 + rnd() * 0.4), w * (0.2 + rnd() * 0.25));
-    }
-  }
-
-  const { x: bx, y: by } = marks.body;
+  const { x: bx, y: by } = night ? marks.moon : marks.sun;
   const local = localWeather(to, sf, bx);
   if (night) {
     if (local.cloud > 0.92 || local.fog > 0.8) return;
     const base = skyAt(by);
-    const r = 26;
-    p.disc(mix(base, dense(P.moon, base[3] + 0.04, SKY), 0.22, SKY), bx, by, r * 3.2);
-    p.disc(mix(base, dense(P.moon, base[3] + 0.08, SKY), 0.3, SKY), bx, by, r * 2);
+    const r = 22;
+    p.glow(dense(P.moon, 1, SKY), bx, by, 120, 0.17);
     p.disc(P.moon, bx, by, r);
     for (const [dx, dy, cr] of [[-8, -6, 7], [7, 7, 5.5], [-3, 11, 3.5], [10, -10, 3], [-13, 6, 3], [2, -2, 2]]) p.disc(P.mare, bx + dx, by + dy, cr, cr * 0.8);
     // the dark part of tonight's moon, with a little earthshine
@@ -664,18 +736,9 @@ function paintSky(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: 
       p.ctx.restore();
     }
   } else if (local.cloud < 0.7 && local.rain + local.snow + local.fog < 0.1) {
-    // the sun: a soft halo, a few long thin rays, the disc
-    const sky = skyAt(by);
-    p.disc(mix(sky, dense(P.sunRay, sky[3] + 0.06, SKY), 0.35, SKY), bx, by, 70);
-    p.disc(mix(sky, dense(P.sunRay, sky[3] + 0.12, SKY), 0.5, SKY), bx, by, 36);
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2 + 0.1;
-      const r0 = 30;
-      const r1 = i % 2 ? 62 : 96;
-      p.line(i % 2 ? dense(P.sunRay, P.sunRay[3] * 0.7) : P.sunRay, [bx + Math.cos(a) * r0, by + Math.sin(a) * r0, bx + Math.cos(a) * r1, by + Math.sin(a) * r1], 1.2);
-    }
-    p.disc(P.sun, bx, by, 21);
-    p.disc(dense(P.sun, P.sun[3] + 0.15), bx, by, 14);
+    // the sun: a small bright disc in a wide soft glow
+    p.glow(P.sunRay, bx, by, 120, 0.5, 10);
+    p.disc(P.sun, bx, by, 14);
   }
 }
 
@@ -683,11 +746,17 @@ function paintSky(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: 
  * Clouds, in layers: high cirrus, cumulus, low cloud behind the skyline, and
  * heavier decks when it's grey. Each cumulus is a cluster of puffs with a lit
  * top and a shaded, flatter underside. Also the rare hot-air balloon.
- * `bandOnly`: only what can reach the skyline band (the sky above is refreshed separately).
  */
-function paintClouds(p: Pen, V: View, P: Palette, night: boolean, t: number, to: Weather, sf: Weather, bandOnly: boolean) {
+function paintClouds(p: Pen, V: View, P: Palette, night: boolean, t: number, to: Weather, sf: Weather) {
   const skyH = SHORE - V.top;
   const wind = (to.wind + sf.wind) / 2;
+  /** How much of its size a cloud may have here: it thins away as it nears the text, and passes freely below it. */
+  const room = (cx: number, cy: number, rx: number, ry: number) => {
+    const q = V.quiet;
+    if (!q) return 1;
+    const f = clamp01(Math.max((q.x0 - cx) / rx, (cx - q.x1) / rx, (cy - q.y1) / ry));
+    return f < 0.2 ? 0 : f;
+  };
   const layer = (gap: number, speed: number, y0: number, y1: number, seed: number, floor: number, draw: (cx: number, cy: number, w: Local, show: number, j: number, cover: number) => void) => {
     const drift = (t / 1000) * speed * (1 + wind * 0.06);
     const j0 = Math.floor((V.left - 400 - drift) / gap);
@@ -702,39 +771,24 @@ function paintClouds(p: Pen, V: View, P: Palette, night: boolean, t: number, to:
     }
   };
   const grey = (w: Local) => clamp01((w.cloud - 0.5) * 1.6 + w.rain * 0.3 + w.storm * 0.3);
-  /** A cumulus: puffs along a flat base, shaded below, lit on top. */
-  const puff = (cx: number, cy: number, s: number, w: Local, j: number) => {
-    const g = grey(w);
-    const base = mix(P.cloud, P.cloudDark, g * 0.8);
-    const shade = mix(P.cloudShade, P.cloudDark, g * 0.5, CLOUD_SHADE);
-    const lit = mix(P.cloudLit, base, g * 0.6, CLOUD_LIT);
-    const n = 5 + Math.floor(hash(j, 40) * 4);
-    const blobs: [number, number, number][] = [];
-    for (let i = 0; i < n; i++) {
-      const u = i / (n - 1) - 0.5;
-      const r = (11 + hash(j, 60 + i) * 14) * s * (1 - Math.abs(u) * 0.75);
-      blobs.push([cx + u * 120 * s + (hash(j, 50 + i) - 0.5) * 14 * s, cy - r * 0.5 + (hash(j, 70 + i) - 0.5) * 5 * s, r]);
-    }
-    p.rect(base, cx - 58 * s, cy - 5 * s, 116 * s, 7 * s);
-    for (const [bx, by, r] of blobs) p.disc(base, bx, by, r, r * 0.86);
-    for (const [bx, by, r] of blobs) p.disc(shade, bx + r * 0.12, by + r * 0.5, r * 0.8, r * 0.32);
-    p.rect(shade, cx - 54 * s, cy - 1 * s, 108 * s, 3 * s);
-    for (const [bx, by, r] of blobs) p.disc(lit, bx - r * 0.22, by - r * 0.32, r * 0.55, r * 0.42);
+  const art = (kind: CloudKind, j: number, w: Local) => cloudArt(kind, ((j % 5) + 5) % 5, Math.round(grey(w) * 4), night, CLOUD);
+  const puff = (cx: number, cy: number, full: number, w: Local, j: number) => {
+    const s = full * room(cx, cy, 88 * full, 36 * full);
+    if (s) p.cloud(art('cumulus', j, w), cx, cy - 8 * s, 176 * s, 78 * s);
   };
 
-  if (!bandOnly) {
-    // high cirrus: long thin strokes, slow
-    layer(170, 2, V.top + skyH * 0.04, V.top + skyH * 0.34, 11, 0.7, (cx, cy, w, show, j) => {
-      const len = (90 + hash(j, 9) * 120) * (0.6 + show * 0.4);
-      for (let i = 0; i < 3; i++) {
-        const dy = i * 5 - 5;
-        const dx = (hash(j, 20 + i) - 0.5) * 40;
-        p.rect(P.cirrus, cx + dx - len / 2, cy + dy * 1.6, len * (0.6 + hash(j, 30 + i) * 0.4), 3.5);
-      }
+  {
+    // high cirrus: long thin strokes, slow; a clear day has none, so its sky stays empty
+    layer(170, 2, V.top + skyH * 0.04, V.top + skyH * 0.34, 11, 0, (cx, cy, w, show, j) => {
+      if (w.cloud < 0.35) return;
+      const most = (90 + hash(j, 9) * 120) * (0.6 + show * 0.4);
+      const len = most * room(cx, cy, most * 0.5 + 25, 12);
+      if (!len) return;
+      p.cloud(art('cirrus', j, w), cx, cy, len * 1.5, 34);
     });
     // cumulus, mid-sky
-    layer(175, 3.5, V.top + skyH * 0.34, V.top + skyH * 0.68, 21, 0.46, (cx, cy, w, show, j, cover) => {
-      puff(cx, cy, (0.5 + hash(j, 3) * 0.7) * (0.45 + cover * 0.9) * (0.5 + show * 0.5), w, j);
+    layer(320, 3.5, V.top + skyH * 0.34, V.top + skyH * 0.68, 21, 0.4, (cx, cy, w, show, j, cover) => {
+      puff(cx, cy, (0.85 + hash(j, 3) * 0.6) * (0.45 + cover * 0.9) * (0.5 + show * 0.5), w, j);
     });
     // a hot-air balloon drifting by now and then, on calm clear days, to the right of the text
     const calm = to.rain + sf.rain + to.snow + sf.snow + to.storm + sf.storm < 0.1 && wind < 25;
@@ -743,7 +797,7 @@ function paintClouds(p: Pen, V: View, P: Palette, night: boolean, t: number, to:
       if (cyc < 110000) {
         const u = cyc / 110000;
         const bx = V.left + (V.right - V.left) * (0.62 + u * 0.3);
-        const by = V.top + skyH * 0.55 + Math.sin(t / 9000) * 6;
+        const by = Math.max(V.top + skyH * 0.55, (V.quiet?.y1 ?? V.top) + 22) + Math.sin(t / 9000) * 6;
         p.disc(P.balloonA, bx, by, 9, 11);
         p.disc(P.balloonB, bx, by, 6, 11);
         p.disc(P.balloonA, bx, by, 2.6, 11);
@@ -758,23 +812,19 @@ function paintClouds(p: Pen, V: View, P: Palette, night: boolean, t: number, to:
   layer(320, 2.5, V.top + skyH * 0.2, SHORE - 200, 41, 0, (cx, cy, w, show, j) => {
     const g = grey(w);
     if (g < 0.15) return;
-    const ink = mix(P.stratus, P.cloudDark, g * 0.6);
-    const rx = (160 + hash(j, 8) * 160) * (0.5 + g * 0.6);
-    const ry = 10 + g * 14;
-    p.disc(ink, cx, cy, rx, ry);
-    p.disc(mix(P.cloudShade, P.cloudDark, g * 0.5, CLOUD_SHADE), cx + rx * 0.05, cy + ry * 0.45, rx * 0.85, ry * 0.4);
-    p.disc(mix(P.cloudLit, ink, g * 0.7, CLOUD_LIT), cx - rx * 0.1, cy - ry * 0.45, rx * 0.6, ry * 0.3);
+    const wide = (160 + hash(j, 8) * 160) * (0.5 + g * 0.6);
+    const k = room(cx, cy, wide, 10 + g * 14);
+    if (k) p.cloud(art('stratus', j, w), cx, cy, wide * 2 * k, (34 + g * 40) * Math.sqrt(k));
   });
   // low cloud behind the towers
-  layer(170, 4.5, SHORE - 250, SHORE - 160, 31, 0.3, (cx, cy, w, show, j, cover) => {
-    puff(cx, cy, (0.45 + hash(j, 3) * 0.6) * (0.4 + cover * 1.1) * (0.5 + show * 0.5), w, j);
+  layer(300, 4.5, SHORE - 250, SHORE - 160, 31, 0.3, (cx, cy, w, show, j, cover) => {
+    puff(cx, cy, (0.7 + hash(j, 3) * 0.6) * (0.4 + cover * 1.1) * (0.5 + show * 0.5), w, j);
   });
 }
 
 /** A building's rooftop: a mechanical floor, a water tank, an antenna, or a stepped-back crown. */
-function rooftop(p: Pen, b: Tower, body: Ink, P: Palette) {
+function rooftop(p: Pen, b: Tower, body: Ink, P: Palette, h: number) {
   const top = SHORE - b.h;
-  const h = hash(Math.round(b.x), b.w * 31 + b.h);
   const dark = mix(body, P.bldgDark, 0.3);
   if (h < 0.3) {
     p.rect(dark, b.x + b.w * 0.25, top - 6, b.w * 0.5, 6);
@@ -795,6 +845,12 @@ function rooftop(p: Pen, b: Tower, body: Ink, P: Palette) {
 }
 
 /** A building's colour: its landmark's own, or a stone-to-slate grey by depth. */
+/** At night a building is a solid, near-black shape against the glow: its ink becomes brightness, not transparency. */
+function solid(k: Ink, back = false): Ink {
+  const f = back ? 0.62 : 0.44 + k[3] * 0.4;
+  return [Math.round(k[0] * f), Math.round(k[1] * f), Math.round(k[2] * f), back ? 0.8 : 0.96, k[4]];
+}
+
 function towerColour(b: Tower, P: Palette): Ink {
   if (b.kind) return P[b.kind];
   if (b.mat === undefined) return mix(P.bldgLight, P.bldgDark, (b.d - 0.3) / 0.3);
@@ -836,13 +892,17 @@ function towerOutline(b: Tower): number[] | null {
  * a curtain-wall grid, ribbon bands or fins — and at night its lit floors.
  * The back row is a paler, hazier version with only a scatter of lights.
  */
-function paintTower(p: Pen, b: Tower, P: Palette, night: boolean, snowAt: (x: number) => number, scene: Scene) {
-  const { rect, poly } = p;
+function paintTower(p: Pen, b0: Tower, P: Palette, night: boolean, snowAt: (x: number) => number, scene: Scene) {
+  const { rect, poly, ux, uy } = p;
+  // stand it on the character grid: straight edges, and floors that repeat evenly
+  const nx = Math.max(3, Math.round((p.gx(b0.x + b0.w) - p.gx(b0.x)) / ux));
+  const b: Tower = { ...b0, x: p.gx(b0.x), w: nx * ux, h: SHORE - p.gy(SHORE - b0.h) };
   const top = SHORE - b.h;
   const colour = towerColour(b, P);
   const fac = facadeOf(b, P);
   const facM = b.back ? BACK : fac === 'curtain' ? GLASS : fac === 'banded' ? BAND : fac === 'fins' ? FIN : BLDG;
-  const body: Ink = b.back ? dense(mix(colour, P.back, 0.62), P.back[3] + (b.d - 0.45) * 0.1, BACK) : dense(colour, colour[3], facM);
+  const skin: Ink = b.back ? dense(mix(colour, P.back, 0.62), P.back[3] + (b.d - 0.45) * 0.1, BACK) : dense(colour, colour[3], facM);
+  const body = night ? solid(skin, b.back) : skin;
   const outline = towerOutline(b);
   if (outline) poly(body, outline);
   else rect(body, b.x, top, b.w, b.h);
@@ -861,9 +921,16 @@ function paintTower(p: Pen, b: Tower, P: Palette, night: boolean, snowAt: (x: nu
     rect(body, b.x + b.w * 0.2, top - 6, b.w * 0.6, 6);
   }
   if (b.crown === 'setback') rect(dense(body, body[3] + 0.12, STEEL), b.x + b.w / 2 - 0.6, top - 10, 1.2, 10);
-  if (!b.plain && !b.crown && b.kind !== 'far') rooftop(p, b, body, P);
+  if (b.plain && !b.crown) {
+    // a flat landmark roof: the plant room, a cooling unit, a mast
+    const up = dense(mix(body, P.bldgDark, 0.3), body[3] + 0.08);
+    rect(up, b.x + 2 * ux, top - 2 * uy, Math.round(nx * 0.45) * ux, 2 * uy);
+    rect(up, b.x + Math.round(nx * 0.66) * ux, top - uy, Math.max(2, Math.round(nx * 0.18)) * ux, uy);
+    if (b.h > 110) rect(dense(P.antenna, P.antenna[3]), b.x + Math.round(nx * 0.3) * ux, top - 7 * uy, ux, 5 * uy);
+  }
+  if (!b.plain && !b.crown && b.kind !== 'far') rooftop(p, b, body, P, hash(Math.round(b0.x), b0.w * 31 + b0.h));
   if (snowAt(b.x) > 0.25) rect(P.snowCap, b.x, top - 1.5, b.w, 2.6);
-  if (!b.back && !outline && (b.kind === 'fcp' || b.kind === 'scotia' || b.kind === 'cc' || (!b.kind && hash(Math.round(b.x), 17) < 0.07))) {
+  if (!b.back && !outline && (b.kind === 'fcp' || b.kind === 'scotia' || b.kind === 'cc' || (!b.kind && hash(Math.round(b0.x), 17) < 0.07))) {
     const fx = b.x + b.w * 0.3;
     rect(dense(P.antenna, P.antenna[3]), fx, top - 10, 0.7, 10);
     rect(b.x > 1700 ? P.flagSF : P.flag, fx + 0.7, top - 10, 4.2, 2.4);
@@ -878,62 +945,114 @@ function paintTower(p: Pen, b: Tower, P: Palette, night: boolean, snowAt: (x: nu
     p.ctx.closePath();
     p.ctx.clip();
   }
-  const n = Math.round(b.x * 7 + b.h);
-  const faceTop = b.crown === 'curve' ? top + 2 : top;
+  const n = Math.round(b0.x * 7 + b0.h);
+  const faceTop = b.crown === 'curve' ? top + uy : top;
+  const floors = Math.round((SHORE - faceTop) / uy);
+  // windows sit in a centred grid: two characters wide on a broad face, one on a narrow one
+  const broad = nx >= 10 || (fac === 'banded' && nx >= 7);
+  const step = broad ? 3 : 2;
+  const pane = step - 1;
+  const bays = Math.max(1, Math.floor((nx - 2 + 1) / step));
+  const inset = Math.max(1, Math.round((nx - (bays * step - 1)) / 2));
+  const bayX = (col: number) => b.x + (inset + col * step) * ux;
+  const floorY = (row: number) => faceTop + row * uy;
   if (b.back) {
-    // the back row: floor lines by day, a scatter of dim lights at night
-    for (let y = faceTop + 6, row = 0; y < SHORE - 4; y += 8, row++) {
+    // the back row: faint floor lines by day, a few dim lights at night
+    for (let row = 3; row < floors - 1; row += 3) {
       if (!night) {
-        if (row % 2 === 0) rect(dense(body, body[3] + 0.06), b.x, y, b.w, 1);
+        rect(dense(mix(body, SHADED, 0.14), body[3]), b.x + ux, floorY(row), b.w - 2 * ux, uy);
         continue;
       }
-      for (let x = b.x + 2.6, col = 0; x < b.x + b.w - 3; x += 5, col++) {
-        if (hash(n * 13 + col, row) < 0.3) rect(dense(P.winWarm, 0.55), x, y, 3, 3.6);
-      }
+      for (let col = 0; col < bays; col++) if (hash(n * 13 + col, row) < 0.16) rect(dense(P.winWarm, 0.4), bayX(col), floorY(row), pane * ux, uy);
     }
   } else if (!night) {
-    // by day: the face's own texture, the sunlit edge and shaded side, and a few lit offices
-    const dark = (k: number, dd: number, m = facM) => dense(mix(colour, P.bldgDark, k), colour[3] + dd, m);
-    if (fac === 'punched') {
-      for (let y = faceTop + 6; y < SHORE - 6; y += 8) for (let x = b.x + 2.6; x < b.x + b.w - 3; x += 5) rect(dark(0.45, 0.2), x, y, 2.6, 3.6);
-    } else if (fac === 'curtain') {
-      for (let x = b.x + 4; x < b.x + b.w - 1; x += 5) rect(dense(mix(colour, P.winCool, 0.4), colour[3] - 0.12, GLASS), x, faceTop, 0.8, b.h);
-      for (let y = faceTop + 5; y < SHORE - 2; y += 6) rect(dark(0.3, 0.16), b.x, y, b.w, 0.9);
-    } else if (fac === 'banded') {
-      for (let y = faceTop + 3; y < SHORE - 4; y += 8) rect(dark(0.45, 0.22), b.x + 1, y, b.w - 2, 3.8);
+    // by day: one sun, on the left. The face falls off from sky-lit to street-dim, and the side is in shade
+    const weight = 0.94;
+    const tone = (k: number): Ink => dense(k > 0 ? mix(colour, SUNLIT, k) : mix(colour, SHADED, -k), weight, facM);
+    const glass = fac === 'curtain' || fac === 'banded';
+    const side = Math.max(1, Math.round(nx * 0.24));
+    const sx = b.x + (nx - side) * ux;
+    const tall = SHORE - faceTop;
+    p.fade(tone(glass ? 0.5 : 0.34), tone(-0.08), b.x, faceTop, b.w, tall);
+    p.fade(tone(-0.34), tone(-0.56), sx, faceTop, side * ux, tall);
+    const rowAt = (row: number) => row / floors; // 0 at the roof, 1 at the street
+    if (fac === 'curtain') {
+      // glass: each pane mirrors a slightly different bit of sky, darker below the reflected horizon
+      for (let row = 2; row < floors - 1; row += 2) {
+        for (let col = 1; col < nx - side; col += 3) {
+          const h = hash(n * 31 + col, row);
+          const sky = 0.3 - 0.5 * smooth((rowAt(row) - 0.35) / 0.3);
+          rect(tone(h < 0.03 ? 0.72 : sky * 0.8 - 0.2 + (h - 0.5) * 0.24), b.x + col * ux, floorY(row), 2 * ux, uy);
+        }
+        rect(tone(-0.5 - hash(n, row) * 0.14), sx, floorY(row), side * ux, uy);
+      }
+    } else if (fac === 'fins') {
+      for (let col = 1; col < nx; col += 2) {
+        const shade = col >= nx - side;
+        p.fade(tone(shade ? -0.56 : -0.16), tone(shade ? -0.7 : -0.36), b.x + col * ux, faceTop + 3 * uy, ux, tall - 3 * uy);
+      }
+      for (let row = 28; row < floors - 10; row += 34) rect(tone(-0.5), b.x, floorY(row), b.w, 2 * uy);
     } else {
-      for (let x = b.x + 2; x < b.x + b.w - 1; x += 4) rect(dark(0.4, 0.2), x, faceTop + 2, 1.2, b.h - 2);
-    }
-    rect(dense(mix(colour, P.bldgDark, 0.35), colour[3] + 0.12), b.x + b.w - 3, faceTop, 3, b.h);
-    rect(dense(mix(colour, P.winCool, 0.3), colour[3] - 0.08), b.x, faceTop, 1.4, b.h);
-    if (b.office || (b.kind && b.kind !== 'far')) {
-      for (let y = faceTop + 6, row = 0; y < SHORE - 6; y += 8, row++) {
-        for (let x = b.x + 2.6, col = 0; x < b.x + b.w - 3; x += 5, col++) if (hash(n * 5 + col, row + 77) < 0.04) rect(P.winDay, x, y, 3, 3.6);
+      // stone and concrete: ribbons of glazing, or windows one by one, each a little different
+      const ribbon = fac === 'banded';
+      for (let row = 3; row < floors - 3; row += ribbon ? 3 : 2) {
+        for (let col = 0; col < bays; col++) {
+          const x = bayX(col);
+          const h = hash(n * 17 + col, row);
+          const inShade = x >= sx - ux / 2;
+          const k = inShade ? -0.66 - h * 0.12 : h < 0.04 ? 0.5 : -0.3 - h * 0.22 - rowAt(row) * 0.1;
+          rect(tone(k), x, floorY(row), (ribbon ? step : pane) * ux, uy);
+        }
       }
     }
+    // a podium at the foot of anything tall, set off by a deep shadow line
+    if (floors > 60) {
+      rect(tone(0.12), b.x, SHORE - 17 * uy, b.w, uy);
+      for (let col = 1; col < nx; col += 2) rect(tone(-0.5), b.x + col * ux, SHORE - 15 * uy, ux, 11 * uy);
+    }
+    // a parapet, and the dark line where it meets the street
+    if (!outline) {
+      rect(tone(0.6), b.x, faceTop, b.w - side * ux, uy);
+      rect(tone(-0.3), b.x, faceTop + uy, b.w, uy);
+    }
+    rect(tone(-0.6), b.x, SHORE - 2 * uy, b.w, 2 * uy);
   } else {
+    // street light climbs the first few floors, and fades
+    if (!b.kind || b.kind !== 'far') p.fade(body, mix(body, [120, 84, 58, 0.96, facM], 0.5, facM), b.x, SHORE - Math.min(b.h, 46), b.w, Math.min(b.h, 46));
+    rect(mix(body, [8, 9, 14, 0.96, facM], 0.45, facM), b.x + Math.round(nx * 0.76) * ux, faceTop, nx * 0.24 * ux, SHORE - faceTop);
     // by night: offices lit floor by floor, homes window by window
     const office = b.office || (!!b.kind && b.kind !== 'far');
-    const lit = b.kind === 'td' ? 0.72 : b.kind === 'far' ? 0.3 : 0.52;
-    const winW = fac === 'banded' ? 4.4 : fac === 'fins' ? 2.6 : 3.4;
+    const lit = b.kind === 'td' ? 0.6 : b.kind === 'far' ? 0.24 : 0.38;
     const glazed = b.kind === 'td' ? P.winTd : b.kind === 'rbc' ? P.winGold : P.winWarm;
-    for (let y = faceTop + 6, row = 0; y < SHORE - 6; y += 8, row++) {
-      const floorOn = office ? hash(n, row) < 0.58 : true;
-      for (let x = b.x + 2.6, col = 0; x < b.x + b.w - 3.4; x += 5, col++) {
+    for (let row = 3; row < floors - 3; row += 3) {
+      const floorOn = office ? hash(n, row) < 0.5 : true;
+      // a floor is mostly one kind of light, so it reads as a floor
+      const cool = office && b.kind !== 'rbc' && hash(row + 7, n) < 0.35;
+      for (let col = 0; col < bays; col++) {
         const h = hash(n * 97 + col, row);
-        const on = office ? (floorOn && h < 0.88) || h < 0.04 : h < lit;
-        const ink = office ? (hash(col, row + n) < 0.45 && b.kind !== 'rbc' ? P.winCool : glazed) : hash(col, row + n) < 0.1 ? P.winCool : glazed;
-        if (hash(row, n * 31 + col) < 0.05) scene.flicker.push({ x, y, ink, phase: h * 40 });
-        else if (on) rect(ink, x, y, winW, 4);
+        const on = office ? (floorOn && h < 0.86) || h < 0.05 : h < lit;
+        const ink = cool || (!office && hash(col, row + n) < 0.1) ? P.winCool : glazed;
+        const level = dense(ink, ink[3] * (0.3 + 0.7 * hash(col + 5, row * 3 + n) ** 1.6));
+        if (hash(row, n * 31 + col) < 0.02) scene.flicker.push({ x: bayX(col), y: floorY(row), w: pane * ux, h: uy, ink: level, phase: h * 40 });
+        else if (on) rect(level, bayX(col), floorY(row), pane * ux, uy);
       }
     }
   }
   if (outline) p.ctx.restore();
 }
 
-/** The skyline and the water (layer 1): hills, both rows of buildings, landmarks, both bridges, the seawall, piers, the lake. */
-function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: Weather, scene: Scene) {
-  const { rect, disc, poly, line } = p;
+/** What sunlight and open shade pull a colour toward. */
+const SUNLIT: Ink = [255, 248, 236, 1, SKY];
+const SHADED: Ink = [42, 54, 78, 1, SKY];
+const HILL_NIGHT: Ink = [27, 33, 42, 1, GRASS];
+
+/**
+ * The skyline: hills, both rows of buildings, landmarks, both bridges, the
+ * seawall and piers. It yields every so often, so painting it can be spread
+ * over several frames.
+ */
+function* paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: Weather, scene: Scene) {
+  const { rect, disc, poly, line, ux, uy } = p;
   const snowAt = (x: number) => localWeather(to, sf, x).snow;
 
   // far East Bay hills, then San Francisco's own, with houses stepping up them
@@ -943,22 +1062,23 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
     pts.push(V.right + 20, SHORE);
     poly(P.hillFar, pts);
   }
+  // the Marin headlands, a pale ridge behind the Golden Gate
+  if (V.right > 1140 && V.left < 1600) {
+    for (const [k, amp, off] of [[P.hillFar, 1, 0], [dense(P.hillFar, P.hillFar[3] * 1.7), 0.58, 40]] as const) {
+      const pts: number[] = [1150, SHORE];
+      for (let x = 1150; x <= 1560; x += 4) {
+        const u = (x - 1150) / 410;
+        pts.push(x, SHORE - amp * Math.sin(Math.PI * u) * (40 + 13 * Math.sin((x + off) / 31) + 6 * Math.sin((x + off) / 13)));
+      }
+      poly(k, [...pts, 1560, SHORE]);
+    }
+  }
   if (V.right > 1440 && V.left < 2000) {
     const pts: number[] = [1440, SHORE];
     for (let x = 1440; x <= 1995; x += 5) pts.push(x, hillY(x));
     pts.push(1995, SHORE);
-    poly(P.hill, pts);
-    for (let row = 0; row < 3; row++) {
-      for (let x = 1462 + row * 3; x < 1790; x += 6) {
-        const y = hillY(x) + 3 + row * 9;
-        if (SHORE - y < 10 || hash(x, 2 + row) < 0.25) continue;
-        const k = P.houses[Math.floor(hash(x, 9 + row) * P.houses.length)];
-        const hw = 4 + hash(x, 4) * 2;
-        rect(k, x, y, hw, 4);
-        poly(dense(mix(k, P.bldgDark, 0.3), k[3] + 0.12), [x - 0.4, y, x + hw / 2, y - 2, x + hw + 0.4, y]);
-        if (night ? hash(x, 5 + row) < 0.45 : hash(x, 5 + row) < 0.5) rect(night ? P.winWarm : dense(mix(k, P.bldgDark, 0.5), k[3] + 0.2), x + 1, y + 1, 1.6, 1.6);
-      }
-    }
+    poly(night ? HILL_NIGHT : P.hill, pts);
+    paintHillHomes(p, P, night);
     // Sutro Tower on Twin Peaks: legs that pinch in, three prongs that spread out
     const sx = 1625;
     const base = hillY(sx) + 2;
@@ -968,80 +1088,51 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
     line(P.sutro, [sx + 12, base, sx + 3, waist, sx + 9, top], 1.6);
     line(P.sutro, [sx, base, sx, top - 4], 1.6);
     for (const [dy, w] of [[8, 9], [22, 7], [40, 5]]) rect(P.sutro, sx - w, top + dy, w * 2, 1.6);
-    for (let y = waist; y < base; y += 8) rect(dense(P.sutro, P.sutro[3] * 0.7), sx - 9 + (y - waist) / 8, y, 18 - (y - waist) / 4, 1);
-    // Coit Tower on Telegraph Hill
+    for (let y = waist; y < base; y += 8) {
+      const half = 3 + (9 * (y - waist)) / (base - waist);
+      rect(dense(P.sutro, P.sutro[3] * 0.7), sx - half, y, half * 2, 1);
+    }
+    // Coit Tower on Telegraph Hill: a fluted white column, its arched lookout on top
     const cy = hillY(1738);
-    rect(P.sfWarm, 1735, cy - 26, 6, 27);
-    rect(P.sfWarm, 1734, cy - 29, 8, 3);
-    for (let y = cy - 24; y < cy; y += 4) rect(dense(P.sfWarm, P.sfWarm[3] + 0.15), 1737, y, 1, 2);
+    const coit = night ? solid(P.sfWarm) : ([214, 206, 190, 0.96, BLDG] as Ink);
+    for (let i = 0; i < 6; i++) rect(mix(coit, i < 3 ? SUNLIT : SHADED, night ? 0.04 : i < 3 ? 0.2 - i * 0.07 : (i - 2) * 0.13), 1734.4 + i * 1.2, cy - 33, 1.25, 35);
+    rect(mix(coit, SHADED, 0.22), 1734, cy - 34, 8, 1);
+    rect(coit, 1734.2, cy - 39, 7.6, 5);
+    for (let i = 0; i < 4; i++) rect(night ? P.winWarm : mix(coit, SHADED, 0.6), 1735 + i * 1.75, cy - 38, 0.95, 3.4);
+    rect(mix(coit, SUNLIT, 0.2), 1734.8, cy - 40.2, 6.4, 1.2);
+    for (let i = 0; i < 7; i++) disc(night ? P.treeShade : P.tree, 1722 + i * 5.4, hillY(1722 + i * 5.4) + 1, 3.4, 2.8);
   }
+
+  paintAlcatraz(p, P, night);
+
+  paintNorthYork(p, P, night);
 
   // the hazy back row, then the front row
-  for (const b of towersBack(V.left, V.right)) paintTower(p, b, P, night, snowAt, scene);
-  for (const b of scene.towers) paintTower(p, b, P, night, snowAt, scene);
+  let count = 0;
+  for (const b of [...towersBack(V.left, V.right), ...scene.towers]) {
+    paintTower(p, b, P, night, snowAt, scene);
+    if (++count % 5 === 0) yield;
+  }
+  yield;
 
   // San Francisco's two: the Transamerica Pyramid and the Salesforce Tower
-  if (V.right > 1760 && V.left < 1920) {
-    const tx = 1800;
-    poly(P.sfPale, [tx - 13, SHORE, tx - 1.5, SHORE - 142, tx + 1.5, SHORE - 142, tx + 13, SHORE]);
-    poly(P.sfPale, [tx - 6, SHORE - 98, tx - 9, SHORE - 114, tx - 4, SHORE - 112]);
-    poly(P.sfPale, [tx + 6, SHORE - 98, tx + 9, SHORE - 114, tx + 4, SHORE - 112]);
-    rect(dense(P.sfPale, P.sfPale[3] + 0.1, STEEL), tx - 0.8, SHORE - 158, 1.6, 17);
-    for (let y = SHORE - 130, r = 0; y < SHORE - 6; y += 8, r++) {
-      const half = (13 * (SHORE - y)) / 142 - 2;
-      for (let x = tx - half, c = 0; x < tx + half - 2; x += 4, c++) {
-        if (!night) rect(dense(mix(P.sfPale, P.bldgDark, 0.4), P.sfPale[3] + 0.18, BLDG), x, y, 2.4, 3.6);
-        else if (hash(r + 300, c) < 0.45) rect(P.winWarm, x, y, 2.4, 3.6);
-      }
-    }
-    const sx = 1880;
-    poly(P.sfPale, [sx - 14, SHORE, sx - 12, SHORE - 160, sx + 12, SHORE - 160, sx + 14, SHORE]);
-    rect(P.salesCrown, sx - 12, SHORE - 172, 24, 12);
-    disc(P.salesCrown, sx, SHORE - 172, 12, 8, Math.PI, 0);
-    for (let x = sx - 9; x < sx + 10; x += 3) rect(dense(P.sfPale, P.sfPale[3] + 0.15, STEEL), x, SHORE - 178, 0.8, 18);
-    for (let y = SHORE - 152, r = 0; y < SHORE - 6; y += 8, r++) {
-      if (!night) {
-        rect(dense(mix(P.sfPale, P.bldgDark, 0.3), P.sfPale[3] + 0.16, GLASS), sx - 13, y + 5, 26, 0.9);
-        continue;
-      }
-      for (let x = sx - 10, c = 0; x < sx + 10; x += 5, c++) if (hash(r + 500, c) < 0.5) rect(hash(c, r) < 0.5 ? P.winCool : P.winWarm, x, y, 3.4, 4);
-    }
-    for (let x = sx - 10; x < sx + 11; x += 5) rect(dense(mix(P.sfPale, P.winCool, 0.4), P.sfPale[3] - 0.12, GLASS), x, SHORE - 158, 0.8, 152);
-    if (snowAt(sx) > 0.25) disc(P.snowCap, sx, SHORE - 176, 10, 3, Math.PI, 0);
-  }
+  if (V.right > 1760 && V.left < 1920) paintSfPair(p, P, night, snowAt(1880));
 
   // Rogers Centre, the dome at the tower's foot, its roof in ribs and panels
   const [rx, ry] = [612, SHORE - 10];
   rect(P.domeBase, rx - 64, ry, 128, 10);
   rect(P.domeBand, rx - 64, ry + 2, 128, 2);
   for (let x = rx - 60; x < rx + 60; x += 6) rect(dense(P.domeBase, P.domeBase[3] + 0.15), x, ry + 4, 1, 6);
-  if (night) disc(mix(P.sky[3][1], P.domeBand, 0.12, SKY), rx, ry - 6, 92, 58, Math.PI, 0);
   disc(snowAt(rx) > 0.25 ? mix(P.dome, P.snowCap, 0.6) : P.dome, rx, ry, 64, 38, Math.PI, 0);
   p.ctx.strokeStyle = p.css(P.rib);
-  p.ctx.lineWidth = Math.max(1, 1.2 * V.kx);
+  p.ctx.lineWidth = Math.max(1, 1.2 * p.kx);
   for (let i = 1; i <= 6; i++) {
     p.ctx.beginPath();
-    p.ctx.ellipse(rx * V.kx + V.ox, ry * V.ky + V.oy, 64 * (i / 6) * V.kx, 38 * V.ky, 0, Math.PI, 0);
+    p.ctx.ellipse(rx * p.kx + p.ox, ry * p.ky + p.oy, 64 * (i / 6) * p.kx, 38 * p.ky, 0, Math.PI, 0);
     p.ctx.stroke();
   }
 
-  // the CN Tower: splayed legs, a tapering shaft, the main pod in bands, the SkyPod, the antenna
-  const cx = 702;
-  poly(P.cn, [cx - 20, SHORE, cx - 7, SHORE - 50, cx - 4, 334, cx + 4, 334, cx + 7, SHORE - 50, cx + 20, SHORE]);
-  rect(dense(P.cn, P.cn[3] + 0.15), cx - 0.6, 340, 1.2, SHORE - 345);
-  poly(P.cn, [cx - 9, 334, cx - 21, 324, cx + 21, 324, cx + 9, 334]);
-  rect(dense(P.cn, P.cn[3] + 0.12), cx - 21, 322, 42, 1.4);
-  rect(P.cnGlass, cx - 22, 314, 44, 8);
-  for (let x = cx - 20; x < cx + 20; x += 4) rect(dense(P.cn, P.cn[3], BLDG), x, 314, 0.8, 8);
-  rect(dense(P.cn, P.cn[3] + 0.1), cx - 22, 312, 44, 2);
-  poly(P.cn, [cx - 21, 312, cx - 12, 304, cx + 12, 304, cx + 21, 312]);
-  rect(P.cn, cx - 3, 268, 6, 37);
-  rect(P.cn, cx - 7, 262, 14, 7);
-  rect(P.cnGlass, cx - 6, 264, 12, 2.5);
-  rect(dense(P.cn, P.cn[3] + 0.1), cx - 8, 268, 16, 1.2);
-  rect(P.antenna, cx - 1.8, 236, 3.6, 28);
-  rect(P.antenna, cx - 1.1, 214, 2.2, 24);
-  for (const y of [244, 228]) rect(P.antenna, cx - 2.6, y, 5.2, 1);
+  paintCnTower(p, P, night);
 
   // the Gardiner, running along Toronto's waterfront on its columns, and a row of trees in front
   if (V.left < GARDINER.end) {
@@ -1057,18 +1148,11 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
     }
   }
 
-  // the water, paler toward the far shore
-  const lake = p.ctx.createLinearGradient(0, SHORE * V.ky + V.oy, 0, 590 * V.ky + V.oy);
-  lake.addColorStop(0, p.css(P.waterFar));
-  lake.addColorStop(1, p.css(P.waterNear));
-  p.ctx.fillStyle = lake;
-  const lx0 = Math.floor(V.left * V.kx + V.ox) - 2;
-  p.ctx.fillRect(lx0, Math.round(SHORE * V.ky + V.oy), Math.ceil(V.right * V.kx + V.ox) - lx0 + 4, Math.ceil(200 * V.ky));
-
+  yield;
   // Queens Quay: a street along the water, a low-rise row of shops and flats, a few trees
-  if (V.left < 1150) {
+  if (V.left < QUAY_END) {
     const a = V.left - 10;
-    const b = Math.min(V.right, 1150);
+    const b = Math.min(V.right, QUAY_END);
     const rnd = seeded(Math.floor(a / 300) + 404);
     for (let x = Math.floor(a / 300) * 300; x < b; ) {
       const w = 10 + Math.round(rnd() * 12);
@@ -1102,7 +1186,7 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
   }
 
   // the seawall: dressed stone along both waterfronts, with its joints and a lamp every few yards at night
-  for (const [a, b] of [[V.left - 10, Math.min(V.right, 1150)], [Math.max(V.left, 1740), Math.min(V.right, 1995)]]) {
+  for (const [a, b] of [[V.left - 10, Math.min(V.right, QUAY_END)], [Math.max(V.left, 1740), Math.min(V.right, 1995)]]) {
     if (b <= a) continue;
     rect(P.stone, a, SHORE - 1.5, b - a, 4.5);
     rect(P.stoneDark, a, SHORE + 2.2, b - a, 1.2);
@@ -1111,7 +1195,7 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
   }
 
   // piers: Toronto's slips, and the Embarcadero's sheds with the Ferry Building's clock tower
-  for (const x of [880, 960, 1040, 1100]) {
+  for (const x of [880, 960, 1040]) {
     rect(P.pier, x, SHORE + 2, 30, 3);
     for (let px = x + 2; px < x + 30; px += 6) rect(dense(P.pier, P.pier[3] + 0.15, STEEL), px, SHORE + 5, 1, 4);
   }
@@ -1121,52 +1205,103 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
       poly(dense(P.pier, P.pier[3] + 0.1), [x - 0.5, SHORE - 7, x + 11, SHORE - 10, x + 22.5, SHORE - 7]);
       for (let ax = x + 2; ax < x + 20; ax += 4) rect(night ? P.winWarm : dense(P.pier, P.pier[3] + 0.2), ax, SHORE - 5, 2, 2.5);
     }
-    rect(P.ferryBldg, 1932, SHORE - 10, 44, 10);
-    for (let ax = 1934; ax < 1975; ax += 4) rect(night ? P.winWarm : dense(P.ferryBldg, P.ferryBldg[3] + 0.18), ax, SHORE - 8, 2, 3);
-    rect(P.ferryBldg, 1951, SHORE - 44, 7, 34);
-    for (let y = SHORE - 40; y < SHORE - 12; y += 6) rect(dense(P.ferryBldg, P.ferryBldg[3] + 0.2), 1953, y, 3, 2);
-    poly(P.ferryBldg, [1950, SHORE - 44, 1954.5, SHORE - 54, 1959, SHORE - 44]);
-    rect(dense(P.antenna, P.antenna[3]), 1954.2, SHORE - 62, 0.6, 8);
-    rect(P.flagSF, 1954.8, SHORE - 62, 4, 2.2);
-    disc(night ? P.winCool : dense(P.ferryBldg, P.ferryBldg[3] + 0.25), 1954.5, SHORE - 36, 2, 2);
+    // the Ferry Building: a long arcade, and the clock tower in its diminishing tiers
+    const fb = night ? solid(P.ferryBldg) : ([216, 206, 184, 0.96, BLDG] as Ink);
+    const fbShade = mix(fb, SHADED, night ? 0.2 : 0.4);
+    rect(fb, 1916, SHORE - 13, 72, 13);
+    rect(mix(fb, SHADED, 0.25), 1916, SHORE - 14.2, 72, 1.2);
+    for (let ax = 1918; ax < 1986; ax += 3.6) {
+      const k = night ? P.winWarm : fbShade;
+      rect(k, ax, SHORE - 6.5, 2, 5);
+      disc(k, ax + 1, SHORE - 6.5, 1, 1, Math.PI, 0);
+      rect(dense(k, k[3] * 0.8), ax + 0.3, SHORE - 11.4, 1.4, 1.8);
+    }
+    const ft = 1952;
+    for (const [y, h, w] of [[60, 47, 4.6], [68, 8, 3.6], [74, 6, 2.6]] as const) {
+      rect(fb, ft - w, SHORE - y, w * 2, h);
+      rect(mix(fb, SHADED, night ? 0.15 : 0.3), ft + w * 0.4, SHORE - y, w * 0.6, h);
+      rect(mix(fb, SUNLIT, night ? 0 : 0.3), ft - w - 0.5, SHORE - y - 0.6, w * 2 + 1, 1.1);
+    }
+    for (let y = SHORE - 42; y < SHORE - 16; y += 6) for (const dx of [-2, 1]) rect(night ? P.winWarm : fbShade, ft + dx, y, 1.1, 3);
+    for (const dx of [-2.2, -0.5, 1.2]) rect(night ? P.winWarm : fbShade, ft + dx, SHORE - 66.6, 1, 5);
+    poly(mix(fb, SHADED, 0.2), [ft - 2.6, SHORE - 74, ft, SHORE - 81, ft + 2.6, SHORE - 74]);
+    disc(fbShade, ft, SHORE - 52, 3.4);
+    disc(night ? P.winCool : ([246, 242, 230, 1, BLDG] as Ink), ft, SHORE - 52, 2.8);
+    line([52, 50, 52, 1, STEEL], [ft, SHORE - 54, ft, SHORE - 52, ft + 1.5, SHORE - 51.4], 0.5);
+    rect(P.antenna, ft - 0.25, SHORE - 90, 0.5, 9.5);
+    rect(P.flagSF, ft + 0.3, SHORE - 90, 5, 2.8);
   }
 
+  yield;
+  paintBridgeEnds(p, V, P, night);
   // the Golden Gate: two towers with their portal struts, main cables and suspenders, the deck
   if (V.right > GG.a - 20 && V.left < GG.b + 20) {
-    const cab = GG.top + 4;
-    rect(P.ggbDeck, GG.a - 12, GG.deck, GG.b - GG.a + 24, 4);
-    for (let x = GG.a - 10; x < GG.b + 10; x += 6) rect(dense(P.ggbDeck, P.ggbDeck[3] * 0.7, STEEL), x, GG.deck + 4, 1, 2.4);
-    line(P.ggbCable, cable(GG.t1, cab, GG.t2, cab, GG.deck - 8 - cab), 1.4);
-    line(P.ggbCable, cable(GG.a, GG.deck, GG.t1, cab, 10), 1.4);
-    line(P.ggbCable, cable(GG.t2, cab, GG.b, GG.deck, 10), 1.4);
-    for (let x = GG.t1 + 5; x < GG.t2 - 2; x += 5) {
-      const u = (x - GG.t1) / (GG.t2 - GG.t1);
+    const cab = GG.top - 6;
+    const leg = 4.5; // the cables pass over the caps, not between the legs
+    rect(P.ggbDeck, GG.a - 4, GG.deck, GG.b - GG.a + 8, 4);
+    // the stiffening truss under the roadway: posts, braces and a bottom chord
+    const under = p.gy(GG.deck + 4);
+    const truss = dense(P.ggbDeck, P.ggbDeck[3] * 0.75, STEEL);
+    for (let x = p.gx(GG.a - 2), i = 0; x < GG.b + 2; x += ux, i++) {
+      if (i % 4 === 0) rect(truss, x, under, ux, 2 * uy);
+      else if (i % 4 === 2) rect(dense(truss, truss[3] * 0.6), x, under + uy, ux, uy);
+    }
+    rect(truss, GG.a - 4, under + 2 * uy, GG.b - GG.a + 8, uy);
+    line(P.ggbCable, cable(GG.t1 + leg, cab, GG.t2 - leg, cab, GG.deck - 8 - cab), 1.4);
+    line(P.ggbCable, cable(GG.a, GG.deck, GG.t1 - leg, cab, 10), 1.4);
+    line(P.ggbCable, cable(GG.t2 + leg, cab, GG.b, GG.deck, 10), 1.4);
+    for (let x = GG.t1 + 10; x < GG.t2 - 7; x += 5) {
+      const u = (x - GG.t1 - leg) / (GG.t2 - GG.t1 - 2 * leg);
       const y = cab + (GG.deck - 8 - cab) * 4 * u * (1 - u);
       rect(dense(P.ggbCable, P.ggbCable[3] * 0.55), x, y, 0.7, GG.deck - y);
     }
-    for (const [x0, x1] of [[GG.a, GG.t1], [GG.t2, GG.b]]) {
+    for (const [x0, x1] of [[GG.a, GG.t1 - leg], [GG.t2 + leg, GG.b]]) {
       for (let x = x0 + 5; x < x1 - 2; x += 5) {
         const u = (x - x0) / (x1 - x0);
         const y = x0 === GG.a ? GG.deck + (cab - GG.deck) * u + 40 * u * (1 - u) : cab + (GG.deck - cab) * u + 40 * u * (1 - u);
         rect(dense(P.ggbCable, P.ggbCable[3] * 0.55), x, y, 0.7, Math.max(0, GG.deck - y));
       }
     }
-    for (const tx of [GG.t1, GG.t2]) {
-      rect(P.ggb, tx - 6, GG.top, 3.2, SHORE - GG.top);
-      rect(P.ggb, tx + 2.8, GG.top, 3.2, SHORE - GG.top);
-      // the art-deco recesses down each leg, and the steps at the top
-      for (const lx of [tx - 4.8, tx + 4]) rect(dense(mix(P.ggb, P.bldgDark, 0.35), P.ggb[3] + 0.1), lx, GG.top + 4, 0.7, SHORE - GG.top - 10);
-      rect(P.ggb, tx - 5.2, GG.top - 3, 10.4, 3);
-      rect(P.ggb, tx - 4.2, GG.top - 5, 8.4, 2);
-      for (const y of [GG.top, GG.top + 22, GG.top + 44, GG.top + 66]) rect(P.ggb, tx - 6, y, 12, 2.4);
-      rect(P.domeBase, tx - 8, SHORE - 5, 16, 5);
+    for (const t0 of [GG.t1, GG.t2]) {
+      const tx = p.gx(t0);
+      // concrete pier and its fender
+      rect(P.domeBase, tx - 11, SHORE - 5, 22, 5);
+      rect(mix(P.domeBase, SHADED, 0.3), tx + 4, SHORE - 5, 7, 5);
+      // each leg steps in as it climbs, fluted, lit from the left
+      const steps = [[SHORE - 5, GG.top + 66, 3.3], [GG.top + 66, GG.top + 42, 3], [GG.top + 42, GG.top + 20, 2.7], [GG.top + 20, GG.top - 4, 2.4]];
+      for (const side of [-1, 1]) {
+        for (const [y1, y0, w] of steps) {
+          const x = side < 0 ? tx - 3.2 - w : tx + 3.2;
+          rect(P.ggb, x, y0, w, y1 - y0);
+          rect(mix(P.ggb, SUNLIT, night ? 0.1 : 0.28), x, y0, w * 0.28, y1 - y0);
+          rect(mix(P.ggb, SHADED, night ? 0.35 : 0.42), x + w * 0.72, y0, w * 0.28, y1 - y0);
+        }
+      }
+      // deep portal struts above the road, with their bracketed corners
+      for (const y of [GG.top - 1, GG.top + 20, GG.top + 42, GG.top + 66]) {
+        rect(P.ggb, tx - 3.4, y, 6.8, 4.4);
+        rect(mix(P.ggb, SHADED, 0.4), tx - 3.4, y + 3.4, 6.8, 1);
+        for (const dx of [-1.6, 0, 1.6]) rect(mix(P.ggb, SHADED, 0.3), tx + dx - 0.2, y + 0.8, 0.4, 2.2);
+        for (const side of [-1, 1]) poly(P.ggb, [tx + side * 3.3, y + 4.2, tx + side * 1.7, y + 4.2, tx + side * 3.3, y + 7]);
+      }
+      // cross-braces below it
+      line(P.ggb, [tx - 3.2, GG.deck + 8, tx + 3.2, SHORE - 6], 0.9);
+      line(P.ggb, [tx + 3.2, GG.deck + 8, tx - 3.2, SHORE - 6], 0.9);
+      // stepped caps where the cables pass over
+      for (const side of [-1, 1]) {
+        rect(P.ggb, tx + side * 4.5 - 1.7, GG.top - 5.4, 3.4, 1.6);
+        rect(P.ggb, tx + side * 4.5 - 1, GG.top - 7, 2, 1.8);
+      }
+      rect(P.ggbDeck, tx - 8, GG.deck, 16, 4);
     }
     if (night) {
       for (let x = GG.a; x < GG.b; x += 9) rect(dense(P.winWarm, 0.8, LIGHT), x, GG.deck - 1.6, 2.4, 2);
-      const main = cable(GG.t1, cab, GG.t2, cab, GG.deck - 8 - cab);
+      const main = cable(GG.t1 + leg, cab, GG.t2 - leg, cab, GG.deck - 8 - cab);
       for (let i = 2; i < main.length - 2; i += 4) rect(dense(P.winWarm, 0.72, LIGHT), main[i], main[i + 1], 1.4, 1.4);
     }
   }
+
+  paintAnchorages(p, V, P, night);
 
   // the Bay Bridge: the western suspension spans, Yerba Buena, the white self-anchored tower, the long trestle
   if (V.right > BAY.from && V.left < BAY.to) {
@@ -1201,6 +1336,403 @@ function paintSkyline(p: Pen, V: View, P: Palette, night: boolean, to: Weather, 
   }
 }
 
+/** The street that runs straight up Twin Peaks, for the cable car. */
+const HILL_ST = { x: 1658, y0: SHORE - 3, y1: SHORE - 70 };
+
+/**
+ * The CN Tower, to its real proportions: 553 m at 0.463 units a metre. Three
+ * legs splay out at the foot around a hexagonal core; the pod sits at 335 m,
+ * a white radome ring under dark observation decks; the SkyPod at 447 m; and
+ * above the concrete, the mast steps in as it climbs.
+ */
+function paintCnTower(p: Pen, P: Palette, night: boolean) {
+  const { rect, poly } = p;
+  const cx = p.gx(702);
+  const stone = night ? solid(P.cn) : P.cn;
+  const lit = night ? 0.1 : 0.34;
+  const dim = night ? 0.45 : 0.5;
+  // a turned shape: slices across it run from the lit side round to the shaded one
+  const turned = (k: Ink, y0: number, h0: number, y1: number, h1: number) => {
+    const N = 14;
+    for (let i = 0; i < N; i++) {
+      const a = -Math.cos((i / N) * Math.PI);
+      const b = -Math.cos(((i + 1) / N) * Math.PI);
+      const u = (i + 0.5) / N;
+      const c = u < 0.34 ? mix(k, SUNLIT, lit * (1 - Math.abs(u - 0.2) / 0.2) * 0.8) : mix(k, SHADED, dim * ((u - 0.34) / 0.66) ** 1.3);
+      const over = i < N - 1 ? 0.15 : 0;
+      poly(c, [cx + a * h0, y0, cx + b * h0 + over, y0, cx + b * h1 + over, y1, cx + a * h1, y1]);
+    }
+  };
+
+  // the shaft: a long concave taper into the three legs
+  const half = (y: number) => {
+    const u = (y - 320) / (SHORE - 320);
+    return 3.7 + 3.4 * u + 7.6 * u ** 3.4;
+  };
+  const side = (a: (y: number) => number, b: (y: number) => number) => {
+    const pts: number[] = [];
+    for (let y = 320; y <= SHORE; y += 3) pts.push(cx + a(y), y);
+    pts.push(cx + a(SHORE), SHORE, cx + b(SHORE), SHORE);
+    for (let y = SHORE; y >= 320; y -= 3) pts.push(cx + b(y), y);
+    return pts;
+  };
+  const front = (y: number) => 1 + ((y - 320) / (SHORE - 320)) * 1.5;
+  poly(mix(stone, SUNLIT, lit * 0.7), side((y) => -half(y), (y) => -half(y) * 0.6)); //  the west leg, in the sun
+  poly(mix(stone, SHADED, dim * 0.75), side((y) => -half(y) * 0.6, (y) => -front(y))); // the recess beside it
+  poly(mix(stone, SHADED, dim * 0.9), side((y) => front(y), (y) => half(y) * 0.6));
+  poly(mix(stone, SHADED, dim * 0.55), side((y) => half(y) * 0.6, half)); //              the east leg, in shade
+  poly(mix(stone, SUNLIT, lit * 0.35), side((y) => -front(y), (y) => front(y) * 0.2)); // the leg toward us, its two faces
+  poly(mix(stone, SHADED, dim * 0.25), side((y) => front(y) * 0.2, front));
+  // the glass lifts up the recess, and the faint lines of each concrete pour
+  poly(night ? P.cnGlass : mix(P.cnGlass, SUNLIT, 0.12), side((y) => -front(y) - 0.9, (y) => -front(y) - 0.2));
+  for (let y = 336; y < SHORE - 2; y += 7) rect(dense(mix(stone, SHADED, 0.5), 0.3), cx - half(y), y, half(y) * 2, 0.4);
+
+  // the pod, bottom to top: brackets, radome, decks, roof
+  turned(mix(stone, SHADED, 0.35), 320.5, 8.6, 325.5, 4.2);
+  const white: Ink = night ? mix(stone, SUNLIT, 0.22) : [232, 232, 230, 0.98, STEEL];
+  turned(white, 317.6, 12.4, 319.2, 11.9); //                 the radome: an inflated white ring
+  turned(white, 314.6, 12.2, 317.7, 12.7);
+  turned(mix(white, SHADED, 0.1), 319, 11.9, 320.6, 9.4);
+  turned(mix(stone, SHADED, 0.3), 313.8, 13, 314.8, 13);
+  const glass: Ink = night ? P.cnGlass : [52, 60, 74, 0.98, GLASS];
+  for (const [y0, y1, w] of [[310.6, 313.8, 13.2], [306.8, 309.8, 12.2]] as const) {
+    turned(glass, y0, w, y1, w); //                                the two window bands, mullioned
+    for (let i = 1; i < 22; i++) rect(dense(mix(stone, SHADED, 0.3), 0.75), cx - Math.cos((i / 22) * Math.PI) * w - 0.15, y0, 0.3, y1 - y0);
+    turned(mix(stone, SUNLIT, 0.1), y0 - 0.8, w + 0.2, y0, w + 0.2);
+  }
+  turned(mix(stone, SHADED, 0.15), 309.8, 12.8, 310, 12.8);
+  turned(mix(stone, SHADED, 0.2), 304.6, 10.4, 306.2, 11.6);
+  turned(mix(stone, SHADED, 0.05), 301.8, 7.2, 304.6, 7.6);
+  turned(mix(stone, SHADED, 0.3), 299.6, 4.6, 301.8, 5);
+
+  // the upper shaft, then the SkyPod
+  turned(stone, 268, 2.3, 299.8, 3.1);
+  turned(mix(stone, SHADED, 0.3), 266.4, 3.6, 269.4, 2.3);
+  turned(white, 264.8, 4.1, 266.5, 3.9);
+  turned(glass, 262.6, 4, 264.8, 4.2);
+  turned(white, 261.4, 3.4, 262.7, 4.1);
+  turned(stone, 258.4, 2, 261.5, 2.2);
+  // the mast, stepping in, with its collars
+  const mast: Ink = night ? mix(solid(P.antenna), SUNLIT, 0.06) : [206, 206, 206, 0.96, STEEL];
+  for (const [y0, y1, w] of [[247, 258.6, 1.5], [236, 247, 1.1], [225, 236, 0.8], [214, 225, 0.45]] as const) {
+    turned(mast, y0, w, y1, w);
+    rect(mix(mast, SHADED, 0.5), cx - w - 0.3, y1 - 0.8, w * 2 + 0.6, 0.8);
+  }
+}
+
+/** Twin Peaks' streets: terraces of narrow row houses climbing to a green crown, and the Painted Ladies at the foot. */
+function paintHillHomes(p: Pen, P: Palette, night: boolean) {
+  const { rect, poly, disc, line } = p;
+  const pane: Ink = night ? P.winWarm : [78, 88, 98, 0.95, WIN];
+  const house = (x: number, y: number, w: number, h: number, seed: number) => {
+    const base = P.houses[Math.floor(hash(seed, 9) * P.houses.length)];
+    const k = night ? mix(solid(base), [0, 0, 0, 1, BLDG], 0.12) : base;
+    rect(k, x, y - h, w, h);
+    rect(mix(k, SHADED, night ? 0.2 : 0.34), x + w * 0.82, y - h, w * 0.18, h);
+    if (hash(seed, 3) < 0.45) poly(mix(k, SHADED, night ? 0.3 : 0.45), [x - 0.3, y - h, x + w / 2, y - h - w * 0.45, x + w + 0.3, y - h]);
+    else rect(mix(k, SUNLIT, night ? 0.04 : 0.4), x - 0.2, y - h - 0.6, w + 0.4, 0.8);
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+      if (night && hash(seed * 4 + r * 2 + c, 5) > 0.42) continue;
+      rect(pane, x + w * (0.16 + c * 0.36), y - h + 1.2 + r * h * 0.42, w * 0.2, h * 0.2);
+    }
+  };
+  // back to front, each terrace a little lower on the slope and a little larger
+  for (let row = 0; row < 9; row++) {
+    const f = 0.83 - row * 0.095;
+    const w0 = 3.8 + row * 0.22;
+    for (let x = 1500 + hash(row, 1) * 4, i = 0; x < 1762; i++) {
+      const w = w0 + hash(i, 40 + row) * 1.5;
+      const rise = (SHORE - hillY(x + w / 2)) * f;
+      const inStreet = Math.abs(x + w / 2 - HILL_ST.x) < 6.5 - row * -0.35;
+      if (rise > 6 && !inStreet && (x < 1708 || row > 4)) {
+        const y = SHORE - rise;
+        if (hash(i, 60 + row) < 0.14) {
+          disc(night ? P.treeShade : P.tree, x + w / 2, y - 2, w * 0.6, 2.6);
+          disc(night ? P.tree : P.treeLit, x + w * 0.35, y - 3, w * 0.3, 1.3);
+        } else house(x, y, w, 5.2 + row * 0.25 + hash(i, 50 + row) * 2.4, i * 31 + row * 977);
+      }
+      x += w + 0.2;
+    }
+  }
+  // the street, straight up and over the brow, with its cable slot
+  const { x: sx, y0, y1 } = HILL_ST;
+  const road: Ink = night ? mix(solid(P.road), [0, 0, 0, 1, ROAD], 0.2) : [156, 156, 154, 0.96, ROAD];
+  poly(road, [sx - 6.5, y0 + 3, sx - 2.4, y1, sx + 2.4, y1, sx + 6.5, y0 + 3]);
+  for (const d of [-0.36, 0.36]) line(mix(road, SHADED, 0.5), [sx + d * 6.5, y0 + 3, sx + d * 2.4, y1], 0.4);
+  for (let i = 0; i < 6; i++) rect(mix(road, night ? P.winWarm : SUNLIT, night ? 0.25 : 0.4), sx - 5.8 + i * 0.62, y0 - 3 - i * 10.5, 11.6 - i * 1.24, 0.7);
+
+  // the Painted Ladies: seven Victorians in a row, bay window one side, gable on the other
+  const lawn: Ink = night ? solid(P.grass) : P.grass;
+  rect(lawn, 1548, SHORE - 3.4, 102, 5);
+  for (let i = 0; i < 7; i++) {
+    const w = 11.6;
+    const x = 1562 + i * (w + 0.5);
+    const y = SHORE - 3;
+    const h = 17.5;
+    const base = P.houses[[0, 4, 5, 1, 3, 2, 4][i] % P.houses.length];
+    const k = night ? mix(solid(base), SUNLIT, 0.03) : mix(base, SUNLIT, 0.12);
+    const trim = mix(k, SUNLIT, night ? 0.14 : 0.65);
+    const roof = mix(k, SHADED, night ? 0.45 : 0.7);
+    rect(k, x, y - h, w, h);
+    poly(roof, [x - 0.5, y - h + 0.4, x + w / 2, y - h - 8, x + w + 0.5, y - h + 0.4]);
+    poly(k, [x + 1, y - h + 0.4, x + w / 2, y - h - 6, x + w - 1, y - h + 0.4]);
+    line(trim, [x - 0.4, y - h + 0.2, x + w / 2, y - h - 7.6, x + w + 0.4, y - h + 0.2], 0.6);
+    rect(pane, x + w / 2 - 1, y - h - 3.2, 2, 2.4);
+    rect(trim, x - 0.2, y - h, w + 0.4, 0.9);
+    // the two-storey bay, standing proud in the sun
+    rect(mix(k, SUNLIT, night ? 0.04 : 0.22), x + 1, y - h + 2, 5, h - 4.6);
+    rect(mix(k, SHADED, night ? 0.2 : 0.3), x + 6, y - h + 2, 0.7, h - 4.6);
+    for (const fy of [3, 9.2]) {
+      rect(trim, x + 0.8, y - h + fy - 1, 5.6, 0.6);
+      for (const dx of [1.5, 3, 4.5]) if (!night || hash(i * 9 + fy, dx) < 0.7) rect(pane, x + dx, y - h + fy, 1, 3.4);
+    }
+    rect(trim, x + 7.2, y - h + 2.4, 3, 5);
+    rect(pane, x + 7.8, y - h + 3, 1.8, 3.8);
+    rect(mix(k, SHADED, 0.55), x + 7.5, y - 7.4, 2.4, 5.2); // the door, up its steps
+    for (let q = 0; q < 3; q++) rect(trim, x + 7.1 - q * 0.3, y - 2.3 + q * 0.8, 3.2 + q * 0.6, 0.5);
+  }
+  for (const x of [1554, 1650]) {
+    disc(night ? P.treeShade : P.tree, x, SHORE - 9, 5, 5.4);
+    disc(night ? P.tree : P.treeLit, x - 1.6, SHORE - 11, 2.4, 2.4);
+  }
+}
+
+/**
+ * North York's downtown, up Yonge Street on the horizon behind the dome:
+ * Hullmark Centre, the curved green twins of Emerald Park, the Gibson Square
+ * pair, and the North American Centre's two rose-glass towers. Softer than the towers in
+ * front, as it's a good way further off.
+ */
+function paintNorthYork(p: Pen, P: Palette, night: boolean) {
+  const { rect, poly } = p;
+  const haze: Ink = [206, 216, 228, 0.97, GLASS];
+  const tone = (c: RGB): Ink => (night ? [c[0] * 0.3 + 8, c[1] * 0.32 + 10, c[2] * 0.36 + 24, 0.94, GLASS].map((v, i) => (i < 3 ? Math.round(v) : v)) as unknown as Ink : mix([c[0], c[1], c[2], 0.97, GLASS], haze, 0.24));
+  /** A tower between two edges, each given as a function of height above the ground. */
+  const tower = (k: Ink, h: number, west: (y: number) => number, east: (y: number) => number, cap: [number, number], floor: number, seed: number) => {
+    const ys = Array.from({ length: 25 }, (_, i) => (i / 24) * h);
+    const shape = (a: (y: number) => number, b: (y: number) => number, ca: number, cb: number) => {
+      const pts: number[] = [];
+      for (const y of ys) pts.push(a(y), SHORE - y);
+      pts.push(a(h), SHORE - h - ca, b(h), SHORE - h - cb);
+      for (let i = ys.length - 1; i >= 0; i--) pts.push(b(ys[i]), SHORE - ys[i]);
+      return pts;
+    };
+    const fold = (y: number) => west(y) + (east(y) - west(y)) * 0.68;
+    const atFold = cap[0] + (cap[1] - cap[0]) * 0.68;
+    poly(mix(k, SUNLIT, night ? 0.02 : 0.16), shape(west, fold, cap[0], atFold));
+    poly(mix(k, SHADED, night ? 0.3 : 0.28), shape(fold, east, atFold, cap[1]));
+    for (let y = 40, r = 0; y < h - 1; y += floor, r++) {
+      const [a, b] = [west(y), east(y)];
+      if (!night) {
+        rect(dense(mix(k, SUNLIT, 0.6), 0.9), a, SHORE - y, b - a, 0.6); // balcony slabs
+        continue;
+      }
+      for (let x = a + 1, c = 0; x < b - 1.4; x += 1.9, c++) if (hash(seed + r, c) < 0.3) rect(dense(P.winWarm, P.winWarm[3] * 0.8), x, SHORE - y, 1.1, 0.9);
+    }
+  };
+  const flat = (x: number) => () => x;
+  const green: RGB = [104, 152, 138];
+  const blue: RGB = [122, 150, 172];
+
+  // Hullmark Centre: a tall slab and its shorter partner, each with a raised corner
+  tower(tone(blue), 118, flat(553), flat(568), [7, 0], 2.8, 960);
+  tower(tone(blue), 92, flat(570), flat(581), [0, 5], 2.8, 990);
+  // Gibson Square's pair, with their framed crowns
+  for (const [x, h] of [[627, 104], [641, 97]]) {
+    tower(tone([148, 158, 170]), h, flat(x), flat(x + 11.5), [0, 0], 2.8, x);
+    for (const q of [0, 5.2, 10.5]) rect(tone([148, 158, 170]), x + q, SHORE - h - 6, 1, 6);
+    rect(night ? dense(P.winCool, 0.5) : mix(tone([148, 158, 170]), SUNLIT, 0.4), x, SHORE - h - 7, 11.5, 1.3);
+  }
+  // Emerald Park: two green towers that swell and lean toward each other, sliced off at a slant
+  const swell = (y: number, h: number) => Math.sin(clamp01(y / h) * Math.PI * 0.86) * 3.6;
+  tower(tone(green), 112, (y) => 588 - swell(y, 112), (y) => 601 - swell(y, 112) * 0.35, [0, 11], 2.6, 1020);
+  tower(tone(green), 98, (y) => 606 + swell(y, 98) * 0.35, (y) => 619 + swell(y, 98), [10, 0], 2.6, 1050);
+
+  // North American Centre at Finch: two towers banded in rose glass and pink granite,
+  // a row of square windows under each parapet, one with its slanted glass shoulder
+  const granite = tone([196, 168, 152]);
+  const rose = night ? mix(granite, SHADED, 0.35) : tone([214, 176, 184]);
+  const block = (x: number, w: number, h: number, seed: number, shade: number) => {
+    const body = mix(granite, SHADED, shade);
+    rect(body, x, SHORE - h, w, h);
+    for (let y = 36; y < h - 8; y += 3) {
+      if (!night) rect(mix(y > h * 0.55 ? rose : mix(rose, [96, 78, 82, 1, GLASS], 0.45), SHADED, shade), x, SHORE - y - 1.8, w, 1.8); // sky above, the city's reflection below
+      else for (let wx = x + 0.8, c = 0; wx < x + w - 1; wx += 1.9, c++) if (hash(seed + Math.round(y), c) < 0.34) rect(dense(P.winWarm, P.winWarm[3] * 0.8), wx, SHORE - y - 1.4, 1.2, 1);
+    }
+    for (let wx = x + 1; wx < x + w - 0.8; wx += 1.9) rect(night ? P.winWarm : mix(rose, SUNLIT, 0.5), wx, SHORE - h + 3.6, 1, 1.2);
+  };
+  const slot = mix(granite, SHADED, night ? 0.5 : 0.62);
+  block(674, 8.6, 88, 1080, 0);
+  block(682.6, 3.6, 86, 1090, 0.26);
+  rect(slot, 660.6, SHORE - 92, 1, 92);
+  block(655, 5.6, 80, 1100, 0);
+  poly(night ? mix(rose, P.winCool, 0.25) : mix(rose, SUNLIT, 0.35), [655, SHORE - 80, 660.6, SHORE - 92, 660.6, SHORE - 80]);
+  block(661.6, 7, 100, 1110, 0);
+  block(668.6, 3.8, 97, 1120, 0.26);
+}
+
+const cypress = (p: Pen, P: Palette, night: boolean, x: number, y: number, r: number) => {
+  p.disc(night ? [19, 27, 32, 1, TREE] : P.tree, x, y - r * 0.5, r, r * 0.8);
+  p.disc(night ? [29, 40, 42, 1, TREE] : P.treeLit, x - r * 0.35, y - r * 0.8, r * 0.5, r * 0.38);
+};
+
+/** The land the Golden Gate stands on: the bare Marin Headlands to the north, and Fort Point under the wooded Presidio bluff. */
+function paintBridgeEnds(p: Pen, V: View, P: Palette, night: boolean) {
+  const { rect, poly } = p;
+  const rock: Ink = night ? [40, 42, 52, 1, STONE] : [142, 130, 112, 0.96, STONE];
+  if (V.left < 1206 && V.right > 1080) {
+    const grass: Ink = night ? HILL_NIGHT : [148, 158, 104, 0.96, GRASS];
+    const ridge = (a: number, b: number, drop: (x: number) => number) => {
+      const pts = [a, SHORE + 1];
+      for (let x = a; x <= b; x += 2) pts.push(x, Math.min(SHORE + 1, headY(x) + drop(x)));
+      return [...pts, b, SHORE + 1];
+    };
+    poly(grass, ridge(1082, 1206, () => 0));
+    // the spur that falls toward the water is in shade, with gullies down its face
+    poly(mix(grass, SHADED, night ? 0.25 : 0.2), ridge(1148, 1206, (x) => Math.max(0, 16 - (x - 1148) * 0.7)));
+    poly(mix(grass, SUNLIT, night ? 0.03 : 0.16), ridge(1096, 1140, (x) => 1.5 + Math.abs(x - 1122) * 0.3));
+    poly(grass, ridge(1092, 1140, (x) => 9 + Math.abs(x - 1120) * 0.35));
+    for (const [x, y, l] of [[1163, 27, 14], [1175, 19, 11], [1187, 12, 6]]) poly(mix(grass, SHADED, night ? 0.4 : 0.32), [x, SHORE - y, x + 2, SHORE - y + 1, x + 5 + l * 0.3, SHORE - y + l, x + 2 + l * 0.2, SHORE - y + l]);
+    // sea cliff
+    poly(rock, [1086, SHORE + 2, 1094, SHORE - 2, 1126, SHORE - 3.4, 1152, SHORE - 5, 1170, SHORE - 7, 1186, SHORE - 6, 1197, SHORE - 3, 1207, SHORE + 2]);
+    poly(mix(rock, SHADED, 0.35), [1150, SHORE + 2, 1172, SHORE - 2, 1190, SHORE - 2.4, 1207, SHORE + 2]);
+    for (let i = 0; i < 9; i++) {
+      const x = 1096 + i * 6.4;
+      cypress(p, P, night, x, headY(x) + 5 + hash(i, 61) * 0.55 * (SHORE - headY(x)), 1.6 + hash(i, 62) * 1.2);
+    }
+  }
+  if (V.right > 1426 && V.left < 1510) {
+    // trees over the bluff, then the rocks and the brick fort at its foot
+    for (let i = 0; i < 34; i++) {
+      const x = 1452 + hash(i, 63) * 50;
+      const y = hillY(x) + 2 + (i / 34) * (SHORE - hillY(x) - 8);
+      cypress(p, P, night, x, y, 2.6 + (i / 34) * 1.6);
+    }
+    poly(rock, [1428, SHORE + 2, 1433, SHORE - 2.5, 1462, SHORE - 4, 1500, SHORE - 2.5, 1512, SHORE + 2]);
+    const brick: Ink = night ? [64, 46, 50, 1, BLDG] : [166, 106, 84, 0.96, BLDG];
+    rect(brick, 1434, SHORE - 12, 18, 10);
+    rect(mix(brick, SHADED, 0.35), 1447, SHORE - 12, 5, 10);
+    rect(mix(brick, SUNLIT, night ? 0.08 : 0.45), 1433.5, SHORE - 13, 19, 1.1);
+    for (let i = 0; i < 6; i++) for (const y of [10, 5.6]) rect(night && hash(i, y) < 0.5 ? P.winWarm : mix(brick, SHADED, 0.65), 1435.4 + i * 2.8, SHORE - y, 1.3, 2);
+  }
+}
+
+/** The concrete pylons at either end, where the cables come down and the road runs ashore, and the arch over Fort Point. */
+function paintAnchorages(p: Pen, V: View, P: Palette, night: boolean) {
+  const { rect, line } = p;
+  if (V.right < 1140 || V.left > 1480) return;
+  const stone: Ink = night ? [74, 76, 92, 1, STONE] : [204, 198, 186, 0.97, STONE];
+  const pylon = (x: number, w: number, foot: number) => {
+    rect(stone, x, GG.deck - 7, w, foot - GG.deck + 7);
+    rect(mix(stone, SHADED, 0.32), x + w * 0.68, GG.deck - 7, w * 0.32, foot - GG.deck + 7);
+    rect(mix(stone, SUNLIT, night ? 0.1 : 0.5), x - 0.6, GG.deck - 8, w + 1.2, 1.2);
+    for (const u of [0.22, 0.48]) rect(mix(stone, SHADED, 0.25), x + w * u, GG.deck - 5, 0.6, foot - GG.deck + 3);
+  };
+  line(P.ggb, cable(1433, SHORE - 14, 1455, SHORE - 14, -10), 1.5);
+  for (let x = 1436; x < 1455; x += 3.6) {
+    const u = (x - 1433) / 22;
+    rect(dense(P.ggb, P.ggb[3] * 0.8), x, GG.deck + 5, 0.8, SHORE - 14 - 40 * u * (1 - u) - GG.deck - 5);
+  }
+  pylon(1429, 4, SHORE - 2);
+  pylon(1455, 8, SHORE - 14);
+  pylon(1152, 8, GG.deck + 15);
+  // brush and trees grow up around their feet
+  for (const [x, y, r] of [[1151, 17, 2.4], [1156, 15, 2], [1161, 15, 2.2], [1454, 14, 3], [1459, 13, 3.4], [1465, 16, 3.6], [1468, 24, 3.4]]) cypress(p, P, night, x, SHORE - y, r);
+}
+
+/** Alcatraz out in the bay, seen under the Golden Gate's deck: the cellhouse, the lighthouse, the water tower. */
+function paintAlcatraz(p: Pen, P: Palette, night: boolean) {
+  const { rect, poly, disc } = p;
+  const x = 1338;
+  const y = SHORE;
+  const rock: Ink = night ? [38, 44, 58, 1, STONE] : [146, 142, 126, 0.95, STONE];
+  const wall: Ink = night ? [58, 62, 80, 1, BLDG] : [214, 206, 188, 0.96, BLDG];
+  poly(rock, [x - 34, y, x - 30, y - 4, x - 21, y - 6.5, x - 14, y - 9, x + 12, y - 9.5, x + 20, y - 6, x + 30, y - 4, x + 35, y]);
+  poly(mix(rock, SHADED, 0.35), [x + 12, y - 9.5, x + 20, y - 6, x + 30, y - 4, x + 35, y, x + 4, y]);
+  for (let i = 0; i < 9; i++) disc(night ? P.treeShade : P.tree, x - 27 + i * 6.6, y - 4 - hash(i, 3) * 2, 2.6, 1.6);
+  rect(wall, x - 13, y - 15, 25, 6.5);
+  rect(mix(wall, SUNLIT, night ? 0.05 : 0.4), x - 13.4, y - 15.6, 25.8, 0.9);
+  for (let i = 0; i < 9; i++) if (!night || hash(i, 8) < 0.4) rect(night ? P.winWarm : mix(wall, SHADED, 0.6), x - 11.6 + i * 2.6, y - 13.4, 1.1, 3.4);
+  rect(wall, x - 18, y - 24, 2, 16);
+  rect(mix(wall, SHADED, 0.6), x - 18.5, y - 25.4, 3, 1.5);
+  disc(night ? ([255, 236, 190, 1, WIN] as Ink) : mix(wall, SUNLIT, 0.5), x - 17, y - 26.2, 1);
+  for (const d of [-1.8, 1.2]) rect(mix(wall, SHADED, 0.5), x + 18 + d, y - 14, 0.6, 8);
+  rect(mix(wall, SHADED, 0.15), x + 15.6, y - 17.4, 4.6, 3.6);
+}
+
+/** The Transamerica Pyramid, white quartz with its two wings and louvred spire, and the Salesforce Tower's rounded glass. */
+function paintSfPair(p: Pen, P: Palette, night: boolean, snow: number) {
+  const { rect, poly, line, disc } = p;
+  {
+    const x = 1799;
+    const H = 172;
+    const W = 17;
+    const at = (h: number) => Math.max(0.3, W * (1 - h / H)); // half its width, h up
+    const k: Ink = night ? [92, 98, 120, 1, BLDG] : [232, 229, 220, 0.98, BLDG];
+    const dark = mix(k, SHADED, night ? 0.4 : 0.34);
+    const ridge = 0.34; // where its two faces meet, from the middle
+    // the wings: lift shaft and stair, standing straight up out of the slope
+    for (const side of [-1, 1]) {
+      const out = at(96);
+      poly(side < 0 ? mix(k, SHADED, 0.12) : mix(k, SHADED, night ? 0.5 : 0.48), [x + side * out, SHORE - 96, x + side * out, SHORE - 131, x + side * (out - 2), SHORE - 134, x + side * at(134), SHORE - 134, x + side * at(96) * 0.6, SHORE - 96]);
+    }
+    poly(k, [x - W, SHORE, x, SHORE - H, x + W * ridge, SHORE]);
+    poly(dark, [x + W * ridge, SHORE, x, SHORE - H, x + W, SHORE]);
+    // forty-eight floors of windows, closing up toward the spire
+    for (let h = 11, r = 0; h < 132; h += 2.7, r++) {
+      const w = at(h);
+      if (!night) {
+        rect([118, 124, 132, 0.95, BAND], x - w + 0.7, SHORE - h, w * (1 + ridge) - 1, 1.1);
+        rect([66, 74, 88, 0.95, BAND], x + w * ridge + 0.3, SHORE - h, w * (1 - ridge) - 0.9, 1.1);
+      } else for (let q = x - w + 0.8, c = 0; q < x + w - 1; q += 1.7, c++) if (hash(r + 300, c >> 1) < 0.36) rect(P.winWarm, q, SHORE - h, 1.1, 1.1);
+    }
+    // the louvred cap, then the light at its very top
+    for (let h = 138; h < 166; h += 2) rect(dense(mix(k, SHADED, 0.5), 0.5), x - at(h) + 0.2, SHORE - h, at(h) * 2 - 0.4, 0.5);
+    rect(night ? mix(k, SUNLIT, 0.5) : mix(k, SHADED, 0.2), x - 0.35, SHORE - H - 9, 0.7, 12);
+    if (night) disc([255, 246, 220, 1, WIN], x, SHORE - H - 9, 1);
+    // the open zigzag of columns it stands on
+    for (let q = x - W; q < x + W - 1; q += 4.25) {
+      poly(mix(dark, SHADED, 0.5), [q + 0.5, SHORE, q + 2.1, SHORE - 7, q + 3.7, SHORE]);
+    }
+  }
+  {
+    const x = 1881;
+    const H = 188;
+    // a rounded square drawn slowly in, then over the top
+    const at = (h: number) => {
+      const u = h / H;
+      return 12.6 * (1 - 0.16 * u * u) * (u > 0.86 ? Math.sqrt(Math.max(0, 1 - ((u - 0.86) / 0.14) ** 2.4)) * 0.75 + 0.25 * (u < 1 ? 1 : 0) : 1);
+    };
+    const k: Ink = night ? [56, 64, 88, 1, GLASS] : [164, 182, 198, 0.97, GLASS];
+    const N = 12;
+    for (let i = 0; i < N; i++) {
+      const a = -Math.cos((i / N) * Math.PI);
+      const b = -Math.cos(((i + 1) / N) * Math.PI);
+      const u = (i + 0.5) / N;
+      const c = u < 0.36 ? mix(k, SUNLIT, (night ? 0.06 : 0.42) * (1 - Math.abs(u - 0.2) / 0.2)) : mix(k, SHADED, (night ? 0.45 : 0.5) * ((u - 0.36) / 0.64));
+      const pts: number[] = [];
+      for (let h = 0; h <= H; h += 4) pts.push(x + a * at(h), SHORE - h);
+      pts.push(x + a * at(H), SHORE - H, x + b * at(H), SHORE - H);
+      for (let h = H; h >= 0; h -= 4) pts.push(x + b * at(h) + 0.1, SHORE - h);
+      poly(c, pts);
+      if (i) line(dense(mix(c, SUNLIT, night ? 0.1 : 0.4), 0.6), pts.slice(0, pts.length / 2 - 2), 0.35); // its vertical fins
+    }
+    const crown = H * 0.87;
+    for (let h = 9, r = 0; h < crown - 2; h += 2.6, r++) {
+      const w = at(h);
+      if (!night) rect([86, 102, 122, 0.5, GLASS], x - w + 0.4, SHORE - h, w * 2 - 0.8, 0.8);
+      else if (hash(r, 500) < 0.75) for (let q = x - w + 1.2, c = 0; q < x + w - 2; q += 2, c++) if (hash(r + 500, c >> 1) < 0.5) rect(hash(r, 6) < 0.4 ? P.winCool : P.winWarm, q, SHORE - h, 1.4, 1);
+    }
+    // the crown: an open screen, lit from inside after dark
+    rect(mix(k, SHADED, 0.5), x - at(crown), SHORE - crown, at(crown) * 2, 1);
+    for (let h = crown + 1.6; h < H - 1; h += 1.8) {
+      const w = at(h) - 0.5;
+      rect(night ? ([206, 210, 232, 0.8, WIN] as Ink) : ([236, 240, 242, 0.7, GLASS] as Ink), x - w, SHORE - h, w * 2, 0.9);
+    }
+    if (snow > 0.25) disc(P.snowCap, x, SHORE - H + 3, 8, 3, Math.PI, 0);
+  }
+}
+
 /** The Island path's top edge, a little way in from the shore. */
 const pathY = (x: number) => islandY(x) + 13;
 
@@ -1210,32 +1742,23 @@ const pathY = (x: number) => islandY(x) + 13;
  */
 function paintIsland(p: Pen, V: View, P: Palette, night: boolean, to: Weather, sf: Weather) {
   const { rect, disc, poly } = p;
-  const STRIP = 20;
-  for (let x0 = Math.floor(V.left / STRIP) * STRIP - STRIP; x0 < V.right + STRIP; x0 += STRIP) {
+  // weather that differs across the bay needs strips; otherwise it's one unbroken lawn
+  const STRIP = to.snow === sf.snow ? Math.ceil(V.right - V.left) + 40 : 20;
+  for (const layer of [0, 1, 2]) for (let x0 = Math.floor(V.left / STRIP) * STRIP - STRIP; x0 < V.right + STRIP; x0 += STRIP) {
     const snow = smooth((localWeather(to, sf, x0 + STRIP / 2).snow - 0.15) / 0.35);
     const band = (k: Ink, y0: (x: number) => number, y1: (x: number) => number) => {
       const pts: number[] = [];
-      for (let x = x0; x <= x0 + STRIP + 1; x += 5) pts.push(x, y0(x));
-      for (let x = x0 + STRIP + 1; x >= x0; x -= 5) pts.push(x, y1(x));
+      // a little overlap, so no seam shows between strips
+      for (let x = x0 - 2; x <= x0 + STRIP + 4; x += 2) pts.push(x, y0(x));
+      for (let x = x0 + STRIP + 4; x >= x0 - 2; x -= 2) pts.push(x, y1(x));
       poly(k, pts);
     };
-    band(snow > 0.5 ? mix(P.sand, P.snowGround, snow, CLOUD) : P.sand, (x) => islandY(x) - 3, () => 760);
-    band(snow > 0.5 ? mix(P.grass, P.snowGround, snow, CLOUD) : mix(P.grass, P.snowGround, snow * 0.6), (x) => islandY(x), () => 760);
-    band(snow > 0.5 ? mix(P.path, P.snowGround, 0.4, PATH) : P.path, pathY, (x) => pathY(x) + 5);
-    if (snow > 0.5) continue;
-    const tufts = seeded(x0 + 23);
-    for (let i = 0; i < 4; i++) {
-      const x = x0 + tufts() * STRIP;
-      const below = tufts() < 0.5;
-      rect(P.grassDark, x, below ? pathY(x) + 8 + tufts() * 30 : islandY(x) + 3 + tufts() * 7, 3 + tufts() * 5, 1.6);
-    }
+    if (layer === 0) band(snow > 0.5 ? mix(P.sand, P.snowGround, snow, CLOUD) : P.sand, (x) => islandY(x) - 3, () => 760);
+    if (layer === 1) band(snow > 0.5 ? mix(P.grass, P.snowGround, snow, CLOUD) : mix(P.grass, P.snowGround, snow * 0.6), (x) => islandY(x), () => 760);
+    if (layer === 2) band(snow > 0.5 ? mix(P.path, P.snowGround, 0.4, PATH) : P.path, pathY, (x) => pathY(x) + 5);
   }
-  // rocks along the waterline
-  for (let x = Math.floor(V.left / 6) * 6; x < V.right + 6; x += 6) {
-    const h = hash(x, 91);
-    if (h < 0.35) continue;
-    disc(h < 0.7 ? P.stone : P.stoneDark, x + h * 3, islandY(x) - 1.6, 1.4 + h * 2, 1 + h * 1.2);
-  }
+  // a low stone edge along the waterline, following the shore cell by cell
+  for (let x = V.left; x < V.right; x += p.ux) rect(P.stoneDark, x, p.gy(islandY(x) - 3), p.ux, p.uy);
   // trees: round and lit from the upper left, with a few conifers
   for (let x = Math.floor(V.left / 140) * 140 + 70; x < V.right + 60; x += 140) {
     const h = hash(x, 61);
@@ -1253,9 +1776,20 @@ function paintIsland(p: Pen, V: View, P: Palette, night: boolean, to: Weather, s
     } else {
       rect(P.trunk, tx - 1, base - 14 * s, 2, 14 * s);
       const blobs: [number, number, number][] = [[-7, -18, 8], [6, -19, 9], [0, -26, 8], [-10, -12, 6], [10, -12, 6]];
+      // the boughs, splitting under the crown
+      p.line(P.trunk, [tx, base - 8 * s, tx - 6 * s, base - 16 * s], 1.4);
+      p.line(P.trunk, [tx, base - 9 * s, tx + 6 * s, base - 17 * s], 1.4);
       for (const [dx, dy, r] of blobs) disc(P.treeShade, tx + (dx + 1.5) * s, base + (dy + 1.5) * s, r * s, r * 0.9 * s);
       for (const [dx, dy, r] of blobs) disc(P.tree, tx + dx * s, base + dy * s, r * 0.9 * s, r * 0.8 * s);
-      for (const [dx, dy, r] of blobs) disc(P.treeLit, tx + (dx - 2) * s, base + (dy - 3) * s, r * 0.5 * s, r * 0.4 * s);
+      for (const [dx, dy, r] of blobs) {
+        disc(P.treeLit, tx + (dx - 2) * s, base + (dy - 3) * s, r * 0.5 * s, r * 0.4 * s);
+        // leaf clusters catching the light and the shade
+        for (let i = 0; i < 5; i++) {
+          const a = hash(x + i, dx + 40) * 6.28;
+          const k = 0.45 + hash(x + i, dy + 80) * 0.4;
+          disc(i % 2 ? P.treeLit : P.treeShade, tx + (dx + Math.cos(a) * r * k) * s, base + (dy + Math.sin(a) * r * k * 0.8) * s, 1.7 * s, 1.3 * s);
+        }
+      }
     }
   }
   // benches along the path
@@ -1271,59 +1805,20 @@ function paintIsland(p: Pen, V: View, P: Palette, night: boolean, to: Weather, s
   for (let x = Math.floor(V.left / LAMP_GAP) * LAMP_GAP + 40; x < V.right + 20; x += LAMP_GAP) {
     const y = pathY(x);
     if (night) disc(mix(P.path, P.lamp, 0.16, PATH), x, y + 3, 16, 3);
-    rect(P.post, x - 0.7, y - 11, 1.4, 12);
-    rect(P.post, x - 1.8, y - 12, 3.6, 1);
-    disc(P.lamp, x, y - 13.2, 2);
+    const lx = p.gx(x);
+    rect(P.post, lx, y - 11, p.ux, 12);
+    rect(P.lamp, lx - p.ux, p.gy(y - 14), 3 * p.ux, p.uy);
   }
 }
 
-/** The water's moving parts: flickering windows, ripples, reflections, boats, the ferry. */
-function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: Weather, sf: Weather, scene: Scene) {
+/** Everything that moves in the middle distance: windows going on and off, boats, the ferry, the streetcar, traffic. */
+function paintMovers(p: Pen, V: View, P: Palette, night: boolean, t: number, scene: Scene) {
   const { rect, poly, line } = p;
-  for (const f of scene.flicker) if (Math.sin(t / 2600 + f.phase) > 0.2) rect(f.ink, f.x, f.y, 3.4, 4);
-
+  for (const f of scene.flicker) {
+    const on = smooth((Math.sin(t / 2600 + f.phase) - 0.05) * 5);
+    if (on > 0.02) rect(dense(f.ink, f.ink[3] * on), f.x, f.y, f.w, f.h);
+  }
   const width = V.right - V.left;
-  const rnd = seeded(7);
-  const n = Math.ceil(width / 26);
-  for (let i = 0; i < n; i++) {
-    const y = SHORE + 6 + rnd() * 92;
-    const x = V.left + ((rnd() * (width + 120) + t / 260) % (width + 120)) - 60;
-    const w = localWeather(to, sf, x);
-    rect(w.rain > 0.1 ? mix(P.ripple, P.wake, 0.3) : P.ripple, x, y, (30 + rnd() * 70) * (1 - w.rain * 0.5), 1.4);
-  }
-
-  // reflections: the skyline upside down in the water, broken by the ripples
-  const shimmer = Math.floor(t / 450);
-  const reflect = (x: number, k: Ink, reach: number, w: number) => {
-    for (let y = SHORE + 5; y < SHORE + reach; y += night ? 3.5 : 4.5) {
-      const h = hash(Math.round(x) * 7 + shimmer, Math.round(y));
-      if (h < 0.35) continue;
-      const fade = 1 - (y - SHORE) / reach;
-      const wob = Math.sin(y * 0.35 + t / 700) * 1.4;
-      rect(dense(k, k[3] * (0.4 + fade * 0.6)), x + wob - w * h * 0.5, y, w * (0.5 + h), 1.8);
-    }
-  };
-  for (const b of scene.towers) {
-    const core = b.x > 400 && b.x < 2100;
-    const reach = Math.min(90, 26 + b.h * 0.4);
-    if (night) {
-      for (let x = b.x + 3; x < b.x + b.w - 2; x += 6) {
-        if (hash(Math.round(b.x), Math.round(x)) < (core ? 0.6 : 0.2)) reflect(x, P.streak, reach, 1.6);
-      }
-    } else if (core || hash(Math.round(b.x), 3) < 0.4) {
-      const k = dense(mix(towerColour(b, P), P.waterFar, 0.45), 0.34, STREAK);
-      for (let x = b.x + 2; x < b.x + b.w - 1; x += 7) reflect(x, k, reach, 3.2);
-    }
-  }
-  const glint = (x: number, k: Ink, reach: number, w: number) => reflect(x, night ? k : dense(mix(k, P.waterFar, 0.4), 0.36, STREAK), reach, w);
-  glint(702, night ? P.streak : P.cn, 80, 3);
-  glint(612, dense(P.domeBand, 0.4, STREAK), 40, 6);
-  for (const x of [GG.t1, GG.t2]) glint(x, dense(P.ggb, 0.55, STREAK), 64, 2.2);
-  glint(1880, night ? P.winCool : P.sfPale, 70, 3);
-  if (night) {
-    for (let x = GG.a + 20; x < GG.b; x += 40) reflect(x, dense(P.winWarm, 0.6, STREAK), 40, 1.4);
-    for (let x = BAY.from + 20; x < 2380; x += 36) reflect(x, dense(P.bayLight, 0.6, STREAK), 40, 1.4);
-  }
 
   // sailboats: a pointed hull with a stripe, a cabin, main and jib
   const boats = Math.ceil(width / 300) + 3;
@@ -1331,8 +1826,9 @@ function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: 
     const dir = hash(i, 71) < 0.5 ? -1 : 1;
     const speed = 2 + hash(i, 72) * 3;
     const bx = V.left + ((((hash(i, 73) * (width + 300) + dir * (t / 1000) * speed) % (width + 300)) + width + 300) % (width + 300)) - 150;
-    const by = SHORE + 16 + hash(i, 74) * 44;
-    const s = 0.7 + (by - SHORE) / 90;
+    const still = SHORE + 16 + hash(i, 74) * 44;
+    const s = 0.7 + (still - SHORE) / 90;
+    const by = still + Math.sin(t / 1100 + i * 2) * 0.5; // riding the swell
     poly(P.hull, [bx - dir * 8 * s, by - 3 * s, bx + dir * 9 * s, by - 3 * s, bx + dir * 6 * s, by, bx - dir * 6 * s, by]);
     rect(P.hullStripe, bx - 7 * s, by - 2.4 * s, 14 * s, 0.8 * s);
     rect(P.cabin, bx - dir * 4 * s - 2 * s, by - 5 * s, 5 * s, 2 * s);
@@ -1341,6 +1837,22 @@ function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: 
     poly(P.sailLit, [bx + dir * 1, by - 21 * s, bx + dir * 1, by - 5 * s, bx + dir * 8 * s, by - 5 * s]);
     for (let k = 1; k < 4; k++) rect(P.wake, bx - dir * (8 + k * 6) * s, by - 0.6 + (k % 2), 4 * s, 1);
     if (night) rect(P.mastLight, bx - 0.8, by - 25 * s, 1.6, 1.6);
+  }
+  // a cable car on its hill, climbing and coming back down
+  if (V.right > 1600 && V.left < 1700) {
+    const u = 0.5 - 0.5 * Math.cos(t / 14000);
+    const k = 1 - u * 0.55; // smaller with distance
+    const y = HILL_ST.y0 - 3 - u * (HILL_ST.y0 - HILL_ST.y1 - 8);
+    const w = 4.6 * k;
+    const red: Ink = night ? [110, 44, 44, 1, HULL] : [142, 42, 38, 1, HULL];
+    const cream: Ink = night ? [236, 200, 140, 1, HULL] : [238, 226, 196, 1, HULL];
+    rect([40, 40, 44, 0.3, SKY], HILL_ST.x - w, y - 0.6 * k, w * 2, 1.2 * k);
+    rect(red, HILL_ST.x - w, y - 4.6 * k, w * 2, 4 * k);
+    rect(cream, HILL_ST.x - w, y - 7.4 * k, w * 2, 3 * k);
+    for (const q of [-0.62, -0.02, 0.58]) rect(night ? cream : [72, 84, 92, 1, HULL], HILL_ST.x + w * q - 0.7 * k, y - 7 * k, 1.8 * k, 2.4 * k);
+    rect(red, HILL_ST.x - w - 0.5 * k, y - 8.6 * k, w * 2 + k, 1.4 * k);
+    rect(cream, HILL_ST.x - w * 0.6, y - 9.5 * k, w * 1.2, 1 * k);
+    rect(cream, HILL_ST.x - 0.8 * k, y - 3.4 * k, 1.6 * k, 1.4 * k);
   }
   // the CN Tower lit in colour at night, drifting slowly from one to the next
   if (night) {
@@ -1351,14 +1863,15 @@ function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: 
     const k = smooth((cyc - i0 - 0.7) / 0.3);
     const rgb = [0, 1, 2].map((c) => Math.round(a[c] + (b[c] - a[c]) * k));
     const glow = (d: number, m: number): Ink => [rgb[0], rgb[1], rgb[2], d, m];
-    rect(glow(0.5, STEEL), 700.6, 336, 2.8, SHORE - 386);
-    rect(glow(0.72, WIN), 681, 321.6, 42, 1.6);
-    rect(glow(0.6, WIN), 680, 311.6, 44, 1.6);
-    rect(glow(0.55, WIN), 694, 268.4, 16, 1.2);
-    rect(glow(0.42, STEEL), 701, 240, 2, 22);
+    const cx = p.gx(702);
+    rect(glow(0.55, STEEL), cx - 0.6, 328, 1.2, SHORE - 378);
+    rect(glow(0.75, WIN), cx - 12.6, 317.6, 25.2, 1.3);
+    rect(glow(0.6, WIN), cx - 11.2, 304.6, 22.4, 1);
+    rect(glow(0.6, WIN), cx - 3.8, 265.6, 7.6, 0.9);
+    rect(glow(0.5, STEEL), cx - 0.5, 226, 1, 32);
   }
   // the 509 streetcar along Queens Quay, both ways
-  if (V.left < 1150) {
+  if (V.left < QUAY_END) {
     const a = Math.max(V.left - 20, 160);
     const len = 1140 - a;
     if (len > 60) {
@@ -1391,7 +1904,7 @@ function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: 
     }
   }
   // a tug working along Toronto's slips
-  if (V.left < 1150) {
+  if (V.left < QUAY_END) {
     const tx = 1000 + Math.sin(t / 40000) * 120;
     const ty = SHORE + 12;
     poly(P.hull, [tx - 8, ty - 3, tx + 9, ty - 3, tx + 7, ty, tx - 7, ty]);
@@ -1432,731 +1945,758 @@ function paintWater(p: Pen, V: View, P: Palette, night: boolean, t: number, to: 
   line(P.mastLight, [fx - 16, fy - 12, fx - 16, fy - 22], 0.6);
 }
 
-/**
- * Single characters set over the scene, in scene units: birds, aviation
- * lights, the night plane, cars on the Gardiner, people on the Island path.
- */
-type Sprite = { x: number; y: number; ch: string; rgb: RGB };
+const wrap = (v: number, m: number) => ((v % m) + m) % m;
+const ink = (c: RGB, a: number): Ink => [c[0], c[1], c[2], a, SKY];
 
-function sprites(t: number, V: View, P: Palette, night: boolean, to: Weather, towers: Tower[] = []): Sprite[] {
-  const out: Sprite[] = [];
+/** A bird as two wingbeats: `lift` runs -1 (wings down) to 1 (up). */
+function bird(p: Pen, P: Palette, x: number, y: number, size: number, lift: number) {
+  p.line(ink(P.bird, 0.85), [x - size, y - lift * size * 0.6, x - size * 0.35, y - Math.abs(lift) * size * 0.12 - 0.3, x, y + 0.3, x + size * 0.35, y - Math.abs(lift) * size * 0.12 - 0.3, x + size, y - lift * size * 0.6], 0.8);
+}
+
+/** High up and far off: twinkling stars, a shooting star, the night flight, the jet and its contrail, gulls and geese. */
+function paintAir(p: Pen, V: View, P: Palette, night: boolean, t: number, to: Weather, sf: Weather, stars: Star[], still: boolean) {
   const skyH = SHORE - V.top;
   const span = V.right - V.left;
-  const blink = (period: number, on: number, off = 0) => (t + off) % period < on;
-  const wrap = (v: number, m: number) => ((v % m) + m) % m;
+  const q = V.quiet;
+  /** Keeps a flight path under the text. */
+  const under = (y: number, by: number) => Math.max(y, (q?.y1 ?? V.top) + by);
   if (night) {
-    const red = (x: number, y: number, on: boolean) => out.push({ x, y, ch: on ? '*' : '·', rgb: on ? P.red : [120, 52, 56] });
-    red(702, 214, blink(1600, 700));
-    out.push({ x: 702, y: 262, ch: '·', rgb: [190, 76, 70] });
-    red(GG.t1, GG.top - 2, blink(2000, 800, 300));
-    red(GG.t2, GG.top - 2, blink(2000, 800, 300));
-    red(1625, hillY(1625) - 108, blink(1800, 700, 900));
-    red(1880, SHORE - 181, blink(2200, 600, 500));
-    // a late flight crossing high, blinking
+    for (const s of stars) {
+      const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t / 1100 + s.phase));
+      p.rect([s.rgb[0], s.rgb[1], s.rgb[2], a * s.b, SKY], s.x, s.y, s.r, s.r);
+    }
+    if (!still) {
+      const cyc = Math.floor(t / 11000);
+      const into = (t % 11000) / 800;
+      if (hash(cyc, 5) < 0.55 && into < 1) {
+        const x = V.left + hash(cyc, 6) * span + into * 120;
+        const y = V.top + hash(cyc, 7) * skyH * 0.4 + into * 46;
+        if (!q || x < q.x0 || x - 60 > q.x1) for (let i = 0; i < 10; i++) p.line([226, 230, 242, (1 - i / 10) * Math.sin(into * Math.PI) * 0.9, SKY], [x - i * 5, y - i * 1.92, x - i * 5 - 5, y - i * 1.92 - 1.92], 0.9);
+      }
+    }
     const px = V.right + 120 - (((t / 1000) * 22) % (span + 400));
-    const py = V.top + skyH * 0.3 + (V.right - px) * 0.03;
-    out.push({ x: px, y: py, ch: '-', rgb: [190, 196, 214] });
-    if (t % 1200 < 300) out.push({ x: px + 6, y: py, ch: '·', rgb: P.red });
-    if ((t + 600) % 1200 < 200) out.push({ x: px - 6, y: py, ch: '·', rgb: [230, 232, 240] });
-    // a helicopter working slowly over downtown Toronto
+    const py = V.top + skyH * 0.05 + ((V.right - px) / span) * 6;
+    const pulse = (period: number, off: number) => Math.max(0, Math.sin(((t + off) / period) * Math.PI * 2)) ** 8;
+    p.rect([170, 178, 200, 0.6, SKY], px - 3, py, 6, 0.7);
+    p.disc(ink(P.red, pulse(1200, 0)), px + 3, py + 0.3, 1);
+    p.disc([236, 238, 246, pulse(1200, 600), SKY], px - 3, py + 0.3, 0.9);
+    return;
+  }
+  const wet = to.rain + sf.rain + to.storm + sf.storm;
+  if (!still && wet < 0.2) {
+    // a plane crossing high, its contrail spreading and thinning behind it
+    const u = (t % 48000) / 36000;
+    if (u < 1) {
+      const x = V.right + span * (0.05 - u * 1.25);
+      const y = V.top + skyH * 0.045 + u * 6;
+      const len = Math.min(190, u * 600);
+      for (let i = 0; i < 24; i++) p.line([176, 188, 204, 0.5 * (1 - i / 24) ** 1.5, SKY], [x + 7 + (i / 24) * len, y, x + 7 + ((i + 1) / 24) * len, y], 0.8 + i * 0.05);
+      p.line([112, 120, 136, 0.9, SKY], [x, y, x + 6, y], 1);
+      p.line([112, 120, 136, 0.9, SKY], [x + 4.5, y + 1.8, x + 2.6, y, x + 4.5, y - 1.8], 0.7);
+    }
+  }
+  if (to.rain + to.snow + to.storm + to.fog < 0.1) {
+    for (const [g, gy, gs] of [[0, 0.62, 12], [1, 0.42, 9], [2, 0.78, 15]] as const) {
+      const bx = V.right + 200 - wrap((t / 1000) * gs + hash(g, 1) * (span + 400), span + 400);
+      for (const [dx, dy, ph] of [[0, 0, 0], [14, 7, 1], [26, -3, 2], [40, 9, 3], [54, 2, 4]].slice(0, 3 + g)) {
+        bird(p, P, bx + dx, under(V.top + skyH * gy, 10 + g * 9) + dy + Math.sin(t / 1500 + ph) * 3, 3.6, Math.sin(t / 190 + ph * 1.7) * smooth(Math.sin(t / 1700 + ph) + 0.8));
+      }
+    }
+    const cyc = t % 90000;
+    if (cyc < 60000) {
+      const gx = V.left - 80 + (cyc / 60000) * (span + 160);
+      for (let i = -4; i <= 4; i++) bird(p, P, gx - Math.abs(i) * 9, under(V.top + skyH * 0.5, 30) + i * 5, 2.6, Math.sin(t / 150 + i * 0.8));
+    }
+  }
+}
+
+/** Lights and traffic over the city: beacons, the helicopter, sun on glass, cars on the Gardiner and the quay. */
+function paintStreet(p: Pen, V: View, P: Palette, night: boolean, t: number, to: Weather, glazed: Tower[]) {
+  const { rect, disc } = p;
+  if (night) {
+    const red = (x: number, y: number, period: number, off = 0) => {
+      const a = smooth(Math.sin(((t + off) / period) * Math.PI * 2) * 1.6 + 0.2);
+      disc(ink(P.red, 0.16 * a), x, y, 4);
+      disc(ink(P.red, 0.25 + 0.75 * a), x, y, 1.1);
+    };
+    red(702, 214, 1800);
+    red(702, 259, 1800, 900);
+    red(GG.t1, GG.top - 6, 2200, 300);
+    red(GG.t2, GG.top - 6, 2200, 300);
+    red(1625, hillY(1625) - 106, 2000, 900);
+    red(1880, SHORE - 181, 2400, 500);
     const hc = (t / 1000) % 70;
     if (hc < 50) {
       const hx = 1120 - hc * 13;
       const hy = SHORE - 210 + Math.sin(t / 3000) * 8;
-      out.push({ x: hx, y: hy, ch: '=', rgb: [150, 156, 178] });
-      out.push({ x: hx, y: hy - 4, ch: Math.floor(t / 120) % 2 ? '-' : '~', rgb: [120, 126, 150] });
-      if (t % 1000 < 250) out.push({ x: hx + 6, y: hy, ch: '·', rgb: P.red });
-      if ((t + 500) % 1500 < 200) out.push({ x: hx - 6, y: hy, ch: '·', rgb: P.heli });
+      const a = Math.min(1, hc / 2, (50 - hc) / 2);
+      const body: Ink = [96, 102, 124, a, SKY];
+      disc(body, hx, hy, 3.4, 1.8);
+      p.line(body, [hx + 2, hy - 0.4, hx + 9, hy - 1.2, hx + 9.6, hy - 3], 0.8);
+      p.line([150, 156, 178, 0.45 * a, SKY], [hx - 7, hy - 2.8, hx + 7, hy - 2.8], 0.6);
+      if (Math.sin(t / 160) > 0.7) disc(ink(P.red, a), hx + 9, hy - 1, 0.8);
+      disc([240, 242, 250, a * 0.9, SKY], hx - 3, hy + 0.6, 0.8);
     }
   } else {
-    // sun glints running down the glass towers
-    for (const b of towers) {
-      if (b.back || facadeOf(b, P) !== 'curtain' || b.h < 60) continue;
+    // the sun sliding down the glass
+    for (const b of glazed) {
       const ph = hash(Math.round(b.x), 41) * 6.28;
-      const s = Math.sin(t / 2300 + ph);
-      if (s < 0.82) continue;
-      const gy = SHORE - b.h + 10 + ((t / 60 + ph * 40) % Math.max(10, b.h - 20));
-      out.push({ x: b.x + b.w - 4, y: gy, ch: s > 0.95 ? '*' : '+', rgb: P.glint });
+      const a = smooth((Math.sin(t / 2300 + ph) - 0.6) * 3);
+      if (a < 0.02) continue;
+      const gy = SHORE - b.h + 10 + wrap(t / 60 + ph * 40, Math.max(10, b.h - 24));
+      p.fade([255, 250, 232, 0, SKY], [255, 250, 232, 0.75 * a, SKY], b.x + b.w * 0.16, gy, b.w * 0.3, 7);
+      p.fade([255, 250, 232, 0.75 * a, SKY], [255, 250, 232, 0, SKY], b.x + b.w * 0.16, gy + 7, b.w * 0.3, 7);
     }
   }
-  // cars and bikes on Queens Quay
-  if (V.left < 1150) {
-    const road = Math.min(V.right, 1150) - V.left + 40;
-    const n = Math.ceil(road / 55);
-    for (let i = 0; i < n; i++) {
+  const car = (x: number, y: number, east: boolean, i: number) => {
+    if (night) {
+      const c = east ? P.car : P.tail;
+      rect(ink(c, 0.22), x - (east ? 1 : 6), y - 0.4, 7, 1.4);
+      rect(ink(c, 0.95), x, y - 0.5, 1.5, 1.2);
+      return;
+    }
+    const k = CAR_PAINT[i % CAR_PAINT.length];
+    rect(k, x - 3, y - 1, 6, 1.5);
+    rect(dense(mix(k, SHADED, 0.5), 1), x - 1.6, y - 2, 3.2, 1.1);
+  };
+  if (V.left < QUAY_END) {
+    const road = Math.min(V.right, QUAY_END) - V.left + 20;
+    for (let i = 0, n = Math.ceil(road / 55); i < n; i++) {
       const east = i % 2 === 0;
-      const bike = hash(i, 92) < 0.3;
-      const v = bike ? 9 : 18 + hash(i, 91) * 8;
-      const x = V.left - 20 + wrap(hash(i, 93) * road + (east ? 1 : -1) * (t / 1000) * v, road);
-      out.push({ x, y: SHORE - 3.4, ch: bike ? 'ò' : night ? '·' : '-', rgb: bike ? P.people[i % P.people.length] : night ? (east ? P.car : P.tail) : P.car });
+      car(V.left - 20 + wrap(hash(i, 93) * road + (east ? 1 : -1) * (t / 1000) * (14 + hash(i, 91) * 8), road), SHORE - (east ? 2.2 : 3.6), east, i);
+    }
+  }
+  if (V.left < GARDINER.end) {
+    const road = Math.min(V.right, GARDINER.end) - V.left + 20;
+    for (let i = 0, n = Math.ceil(road / 30); i < n; i++) {
+      const east = i % 2 === 0;
+      car(V.left - 20 + wrap(hash(i, 82) * road + (east ? 1 : -1) * (t / 1000) * (26 + hash(i, 81) * 12), road), GARDINER.y - 0.4, east, i + 3);
     }
   }
   if (!night && to.rain + to.snow + to.storm + to.fog < 0.1) {
-    // skeins of gulls heading west
-    for (const [g, gy, gs] of [[0, 0.62, 12], [1, 0.42, 9], [2, 0.78, 15]] as const) {
-      const bx = V.right + 200 - (((t / 1000) * gs + hash(g, 1) * (span + 400)) % (span + 400));
-      for (const [dx, dy, ph] of [[0, 0, 0], [14, 7, 1], [26, -3, 2], [40, 9, 3], [54, 2, 4]].slice(0, 3 + g)) {
-        const flap = Math.floor(t / 350 + ph + g) % 3;
-        out.push({ x: bx + dx, y: V.top + skyH * gy + dy + Math.sin(t / 1500 + ph) * 3, ch: flap === 0 ? '-' : 'v', rgb: P.bird });
-      }
-    }
-    // a V of geese every minute and a half
-    const cyc = t % 90000;
-    if (cyc < 60000) {
-      const gx = V.left - 80 + (cyc / 60000) * (span + 160);
-      const gy = V.top + skyH * 0.5;
-      for (let i = -4; i <= 4; i++) {
-        const flap = Math.floor(t / 420 + i) % 2;
-        out.push({ x: gx - Math.abs(i) * 9, y: gy + i * 5, ch: flap ? 'v' : '^', rgb: P.bird });
-      }
-    }
-    // swallows darting low over the water
-    for (let i = 0; i < 3; i++) {
-      const sx = V.left + wrap(hash(i, 21) * span + (t / 1000) * (30 + i * 7), span);
-      out.push({ x: sx, y: SHORE + 20 + Math.sin(t / 380 + i * 2) * 12, ch: Math.floor(t / 200 + i) % 2 ? 'v' : '·', rgb: P.bird });
-    }
+    // swallows low over the water
+    for (let i = 0; i < 3; i++) bird(p, P, V.left + wrap(hash(i, 21) * (V.right - V.left) + (t / 1000) * (30 + i * 7), V.right - V.left), SHORE + 20 + Math.sin(t / 620 + i * 2) * 12, 2, Math.sin(t / 110 + i));
   }
-  // cars on the Gardiner, east and west
-  if (V.left < GARDINER.end) {
-    const road = Math.min(V.right, GARDINER.end) - V.left + 40;
-    const n = Math.ceil(road / 30);
-    for (let i = 0; i < n; i++) {
-      const east = i % 2 === 0;
-      const v = 30 + hash(i, 81) * 14;
-      const x = V.left - 20 + wrap(hash(i, 82) * road + (east ? 1 : -1) * (t / 1000) * v, road);
-      out.push({ x, y: GARDINER.y + 1, ch: night ? '·' : '-', rgb: night ? (east ? P.car : P.tail) : P.car });
-    }
-  }
-  // people on the Island path: walkers, the odd jogger and cyclist, fewer after dark
-  const walkers = Math.ceil(span / (night ? 260 : 110));
-  for (let i = 0; i < walkers; i++) {
+}
+const CAR_PAINT: Ink[] = [[232, 232, 230, 1, HULL], [58, 62, 70, 1, HULL], [120, 126, 134, 1, HULL], [146, 62, 54, 1, HULL], [84, 104, 130, 1, HULL], [188, 190, 192, 1, HULL]];
+
+/** People on the Island path: walkers with a proper stride, the odd cyclist, fewer after dark. */
+function paintPeople(p: Pen, V: View, P: Palette, night: boolean, t: number) {
+  const span = V.right - V.left;
+  const n = Math.ceil(span / (night ? 260 : 110));
+  for (let i = 0; i < n; i++) {
     const dir = hash(i, 31) < 0.5 ? -1 : 1;
     const kind = hash(i, 32);
     const speed = kind < 0.2 ? 11 : kind < 0.35 ? 6 : 2.5 + hash(i, 33) * 1.5;
     const x = V.left + wrap(hash(i, 34) * (span + 40) + dir * (t / 1000) * speed, span + 40) - 20;
-    const step = Math.floor(t / (kind < 0.2 ? 200 : 450) + i) % 2;
-    const ch = kind < 0.2 ? 'ò' : step ? 'i' : 'ı';
-    const rgb = P.people[Math.floor(hash(i, 35) * P.people.length)];
-    out.push({ x, y: pathY(x) + 2, ch, rgb });
+    const y = pathY(x) + 3;
+    const coat = ink(P.people[Math.floor(hash(i, 35) * P.people.length)], 1);
+    const dark: Ink = night ? [58, 60, 74, 1, SKY] : [62, 64, 72, 1, SKY];
+    const skin: Ink = night ? [128, 112, 108, 1, SKY] : [[196, 154, 126, 1, SKY], [142, 102, 78, 1, SKY], [224, 188, 160, 1, SKY]][i % 3] as unknown as Ink;
+    p.disc([20, 26, 24, 0.22, SKY], x + 1, y + 0.2, 3.2, 0.7);
+    if (kind < 0.2) {
+      const spin = (t / 1000) * speed * 0.9;
+      for (const w of [-3, 3]) {
+        p.disc(dark, x + w, y - 2, 2);
+        p.disc(night ? [40, 52, 46, 1, SKY] : [196, 188, 170, 1, SKY], x + w, y - 2, 1.45);
+        p.line(dark, [x + w - Math.cos(spin) * 1.5, y - 2 - Math.sin(spin) * 1.5, x + w + Math.cos(spin) * 1.5, y - 2 + Math.sin(spin) * 1.5], 0.4);
+      }
+      p.line(dark, [x - 3, y - 2, x - dir * 0.6, y - 4.4, x + 3 * dir, y - 2, x + 2.2 * dir, y - 5.2], 0.6);
+      p.line(dark, [x - dir * 0.8, y - 5.2, x + Math.cos(spin) * 0.8, y - 2 + Math.sin(spin) * 0.8], 0.9);
+      p.line(coat, [x - dir * 1, y - 5.2, x + dir * 0.9, y - 8], 1.7);
+      p.disc(skin, x + dir * 1.4, y - 9.1, 1.05);
+      continue;
+    }
+    const stride = Math.sin((t / 1000) * speed * 1.9 + i);
+    const lift = Math.abs(stride) * 0.25;
+    for (const k of [-1, 1]) p.line(dark, [x, y - 4.2 + lift, x + stride * k * 1.5, y], 0.9);
+    p.line(coat, [x, y - 4.2 + lift, x + dir * 0.2, y - 7.4 + lift], 2);
+    p.line(coat, [x, y - 7 + lift, x - stride * 1.3, y - 4.6 + lift], 0.7);
+    p.disc(skin, x + dir * 0.3, y - 8.8 + lift, 1.05);
   }
-  return out;
 }
 
-// ------------------------------------------------------------------- type --
+type Star = { x: number; y: number; r: number; b: number; phase: number; rgb: RGB };
+
+// --------------------------------------------------------------- the page --
+
+/** How long the skyline takes to come up out of the water during the intro. */
+const RISE_MS = 1900;
+
+/** A still layer: painted off screen, kept there, and copied to the page with the words' space left clear. */
+type Still = { y: number; h: number; art: HTMLCanvasElement };
 
 /**
- * Toronto and San Francisco across the water, re-set as coloured type, as
- * the page's background: the CN Tower and the banks, the Golden Gate, the
- * Salesforce Tower and the pyramid, boats and a ferry in front of the
- * Island, and a full sky over it all. Daylight in the light theme, night in
- * the dark one; each city's sky follows its live weather. The type thins
- * out under the text column so the words stay easy to read.
+ * Toronto and San Francisco across the water, as the page's background: the
+ * CN Tower and the banks, the Golden Gate, the Salesforce Tower and the
+ * pyramid, boats and a ferry in front of the Island, and a clear sky over it
+ * all. Daylight in the light theme, night in the dark one; each city's sky
+ * follows its live weather.
+ *
+ * It's a stack of canvases, back to front: the sky; what drifts in it; the
+ * lake (on the GPU); the skyline; boats and traffic; the Island; the people
+ * on it; the weather. The sky, the skyline and the Island are painted once,
+ * at the screen's full resolution, with the type woven into them. Only the
+ * thin layers between them move, every frame and between pixels, so motion
+ * is even and the page stays free.
  */
 export function AsciiPasture() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [label, setLabel] = useState(describe('day', CLEAR, CLEAR));
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const make = () => {
-      const c = document.createElement('canvas');
-      return [c, c.getContext('2d', { willReadFrequently: true })!] as const;
-    };
-    const [colour, cctx] = make();
-    const [density, dctx] = make();
-    // the static layers, per pass: sky, skyline + water, Island
-    const layers = [0, 1, 2].map(() => [make()[0], make()[0]] as const);
+    const root = rootRef.current;
+    if (!root) return;
+    const [sky, air, lake, city, movers, island, people, weather] = Array.from(root.querySelectorAll('canvas'));
+    const pen2d = (c: HTMLCanvasElement) => c.getContext('2d')!;
+    const water = makeWater(lake);
 
     const isNight = () => document.documentElement.classList.contains('dark');
     let mode: Mode = isNight() ? 'night' : 'day';
     const override = weatherOverride();
     let [to, sf] = override ?? [CLEAR, CLEAR];
-    let raf = 0;
-    let last = 0;
-    let visible = document.visibilityState !== 'hidden';
     const still = reducedMotion();
+    let visible = document.visibilityState !== 'hidden';
+    // the intro plays over this same scene: the skyline rises as it opens
+    const inIntro = () => document.documentElement.hasAttribute('data-sig-loading');
+    const waiting = () => inIntro() && !document.querySelector('.sig-loader.is-leaving');
+    let riseAt = 0; // when it started up, 0 if it simply stands
+    let cuts: number[] = []; // where the skyline splits into pieces that rise on their own
 
-    // samples per cell, across and down: about one per three scene units
-    let SX = 2;
-    let SY = 3;
     let V!: View;
-    let ctx!: CanvasRenderingContext2D;
-    let width = 0;
-    let height = 0;
+    let res = 1; //    device px per css px, for everything sharp
+    let soft = 1; //   the same for the drifting sky, which can be coarser on a very large screen
+    let bands = { city: [0, 0], lake: [0, 0], movers: [0, 0], island: [0, 0] } as Record<'city' | 'lake' | 'movers' | 'island', [number, number]>;
+    let stills: { city: Still; island: Still } | null = null;
     let scene: Scene = { towers: [], flicker: [] };
-    let base = new Uint16Array(0); //      the characters as last computed, before sprites
-    let baseTint = new Uint32Array(0);
-    let mats = new Uint8Array(0);
-    let dRaw = new Float32Array(0); //    each cell's ink before the text fade, for finding outlines
-    let dFade = new Float32Array(0);
-    let chars = new Uint16Array(0); //     this frame's characters
-    let tint = new Uint32Array(0);
-    let shown = new Uint16Array(0); //     what's on the canvas now
-    let shownTint = new Uint32Array(0);
-    let fade = new Float32Array(0); //     how much each cell gives way to the text, 0..1
-    let fogCol = new Float32Array(0);
-    let rainCol = new Float32Array(0);
-    let snowCol = new Float32Array(0);
-    let stormCol = new Float32Array(0);
-    let rowY = new Float32Array(0);
-    let dither = new Float32Array(0);
-    let stars: { at: number; b: number; p: number; warm: boolean }[] = [];
-    let bandRow = 0; //   rows from here down move every frame; the sky above refreshes now and then
-    let shoreRow = 0;
-    let colKey = '';
-    let lastSky = -1e9;
-    let lastBolt = 0;
-    let dirty = true;
+    let glazed: Tower[] = [];
+    let stars: Star[] = [];
+    let fogArt: HTMLCanvasElement | null = null;
+    let drops: { x: number; y: number; v: number; k: number; snow: boolean }[] = [];
 
-    /** Fits the canvas, sets the skyline in the lower half and the sky above, and widens the scene to fill the width. */
+    /** Where the page's text sits, in css px: its sides and its foot. Nothing is ever drawn over or cut out for it; the scene is laid out around it. */
+    const readText = () => {
+      const col = document.querySelector<HTMLElement>('.home-col');
+      if (!col) return null;
+      const pad = getComputedStyle(col);
+      return {
+        x0: col.offsetLeft + parseFloat(pad.paddingLeft),
+        x1: col.offsetLeft + col.offsetWidth - parseFloat(pad.paddingRight),
+        y1: col.offsetTop + col.offsetHeight - parseFloat(pad.paddingBottom),
+      };
+    };
+    let text: ReturnType<typeof readText> = null;
+
+    /** Fits the scene to the screen: the skyline in the lower half, the sky above, the land widened to fill. */
     const layout = () => {
-      const dpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
-      const box = canvas.getBoundingClientRect();
-      width = Math.max(1, box.width);
-      height = Math.max(1, box.height);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx = canvas.getContext('2d')!;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const cw = dpr >= 2 ? 3 : 4;
-      const ch = dpr >= 2 ? 5 : 6;
-      const cols = Math.ceil(width / cw);
-      const rows = Math.ceil(height / ch);
+      const width = Math.max(1, root.clientWidth);
+      const height = Math.max(1, root.clientHeight);
+      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      res = dpr;
+      soft = width * height * dpr * dpr > 9e6 ? 1 : dpr;
       // css px per scene unit: the band takes about half the height (less on a phone),
       // shrunk if need be so both cities fit across
-      const phone = width < 700;
-      const s = phone
+      const most = width < 700
         ? Math.min((height * 0.45) / BAND_H, width / 700)
         : Math.min((height * (width / height > 2 ? 0.56 : 0.5)) / BAND_H, width / (KEEP_B - KEEP_A + 40));
-      const top = BAND_BOTTOM - height / s;
-      SX = Math.min(2, Math.max(1, Math.ceil(cw / s / 3)));
-      SY = Math.min(3, Math.max(2, Math.ceil(ch / s / 3)));
+      /** The frame's left edge at a given scale. */
+      const leftAt = (s: number) => {
+        const span = width / s;
+        // narrower than the whole: keep Toronto, and end the frame at a clean break
+        // (mid-span on the Golden Gate, or before San Francisco's downtown)
+        const fits = KEEP_A - 16 + span;
+        const at = [KEEP_B, 1745, (GG.t1 + GG.t2) / 2].find((c) => c <= fits);
+        return span >= KEEP_B - KEEP_A ? (KEEP_A + KEEP_B) / 2 - span / 2 : at ? at - span : KEEP_A - 16;
+      };
+      // and small enough that the skyline stands clear below the text, rather than behind it
+      text = readText();
+      const foot = BAND_BOTTOM - SHORE;
+      const free = text ? height - text.y1 - 18 : height;
+      let s = Math.min(most, Math.max(MIN_S, free / (foot + ROOFS)));
+      const tower = [CN.a, CN.b].map((x) => (x - leftAt(s)) * s);
+      if (text && tower[1] > text.x0 - 16 && tower[0] < text.x1 + 16) s = Math.min(s, Math.max(MIN_S, free / (foot + CN.h)));
+      // the water line falls exactly between two pixels
+      const top = SHORE - Math.round((SHORE - (BAND_BOTTOM - height / s)) * s) / s;
+      const left = leftAt(s);
       const span = width / s;
-      // narrower than the whole: keep Toronto, and end the frame at a clean break
-      // (mid-span on the Golden Gate, or before San Francisco's downtown)
-      const fits = KEEP_A - 16 + span;
-      const cut = [KEEP_B, 1745, (GG.t1 + GG.t2) / 2].find((c) => c <= fits);
-      const left = span >= KEEP_B - KEEP_A ? (KEEP_A + KEEP_B) / 2 - span / 2 : cut ? cut - span : KEEP_A - 16;
-      const kx = (s * SX) / cw;
-      const ky = (s * SY) / ch;
-      V = { left, right: left + span, top, kx, ky, ox: -left * kx, oy: -top * ky, cols, rows, cw, ch, s };
-      for (const c of [colour, density, ...layers.flat()]) {
-        c.width = cols * SX;
-        c.height = rows * SY;
-      }
-      const N = cols * rows;
-      base = new Uint16Array(N).fill(32);
-      baseTint = new Uint32Array(N);
-      mats = new Uint8Array(N);
-      dRaw = new Float32Array(N);
-      dFade = new Float32Array(N);
-      chars = new Uint16Array(N);
-      tint = new Uint32Array(N);
-      shown = new Uint16Array(N);
-      shownTint = new Uint32Array(N);
-      fade = new Float32Array(N);
-      colKey = '';
-      ctx.clearRect(0, 0, width, height);
-      rowY = new Float32Array(rows).map((_, y) => top + ((y + 0.5) * ch) / s);
-      dither = new Float32Array(N).map((_, i) => hash(i % cols, Math.floor(i / cols)) - 0.5);
-      bandRow = Math.max(0, Math.min(rows, Math.floor(((SHORE - 185 - top) * s) / ch)));
-      shoreRow = ((SHORE - top) * s) / ch;
+      V = { left, right: left + span, top, s, px: 1 / s, width, height };
+      if (text) V.quiet = { x0: left + (text.x0 - 24) / s, x1: left + (text.x1 + 24) / s, y1: top + (text.y1 + 14) / s };
+      const line = (y: number) => Math.max(0, Math.min(height, Math.round((y - top) * s)));
+      bands = {
+        city: [line(BAND_TOP), line(SHORE + 12)],
+        lake: [line(SHORE), line(SHORE + 122)],
+        movers: [line(BAND_TOP), line(SHORE + 100)],
+        island: [line(SHORE + 50), height],
+      };
     };
+
+    /** Sizes a canvas to a band of the screen; emptied either way. */
+    const fit = (c: HTMLCanvasElement, [y0, y1]: readonly [number, number], r: number) => {
+      c.width = Math.round(V.width * r);
+      c.height = Math.max(1, Math.round((y1 - y0) * r));
+      c.style.top = `${y0}px`;
+      c.style.height = `${Math.max(1, y1 - y0)}px`;
+    };
+
+    // ---- the still layers ----
+    const passes = [0, 1].map(() => document.createElement('canvas').getContext('2d', { willReadFrequently: true })!);
+    const glyphs = makeGlyphs(2, 4);
 
     /**
-     * How much each cell gives way to the text column: most of the way under
-     * the words, easing off over a few dozen pixels around them.
+     * Paints one still layer and sets it in type: a solid tone, natural grain,
+     * and the material's own characters woven through at two pixels wide.
      */
-    const measureColumn = () => {
-      const col = document.querySelector('.home-col');
-      let key = 'none';
-      let r = { left: 0, top: 0, right: 0, bottom: 0 };
-      if (col) {
-        const box = col.getBoundingClientRect();
-        const cs = getComputedStyle(col);
-        r = {
-          left: box.left + parseFloat(cs.paddingLeft),
-          right: box.right - parseFloat(cs.paddingRight),
-          top: box.top + parseFloat(cs.paddingTop) * 0.6,
-          bottom: box.bottom, // the whole column, bottom padding included, so its last line sits on clear ground
-        };
-        key = [r.left, r.top, r.right, r.bottom].map(Math.round).join(',');
+    function* bake([y0, y1]: readonly [number, number], paint: (p: Pen, pass: 0 | 1) => Iterable<void> | void): Generator<void, Still> {
+      const W = Math.round(V.width * res);
+      const H = Math.max(1, Math.round((y1 - y0) * res));
+      const weave = mode === 'night' ? 0.3 : 0.2;
+      for (const pass of [0, 1] as const) {
+        passes[pass].canvas.width = W;
+        passes[pass].canvas.height = H;
+        const steps = paint(makePen(passes[pass], pass, V, { res, y: y0 }), pass);
+        if (steps) yield* steps;
+        yield;
       }
-      if (key === colKey) return false;
-      colKey = key;
-      const { cols, rows, cw, ch } = V;
-      const phone = width < 700;
-      const reach = phone ? 28 : 64;
-      // No clearing under the text: the art runs right up to the words, and the
-      // column's text carries its own halo (see .home-col in app/home.css).
-      const most = 0;
-      for (let y = 0; y < rows; y++) {
-        const py = (y + 0.5) * ch;
-        const dy = Math.max(r.top - py, 0, py - r.bottom);
-        for (let x = 0; x < cols; x++) {
-          const px = (x + 0.5) * cw;
-          const dx = Math.max(r.left - px, 0, px - r.right);
-          const dist = key === 'none' ? 1e9 : Math.hypot(dx, dy);
-          fade[y * cols + x] = most * (1 - smooth(dist / reach));
+      const art = document.createElement('canvas');
+      art.width = W;
+      art.height = H;
+      const out = art.getContext('2d')!;
+      const ROWS = 32;
+      for (let top = 0; top < H; top += ROWS) {
+        const h = Math.min(ROWS, H - top);
+        const hue = passes[0].getImageData(0, top, W, h);
+        const cu = hue.data;
+        const du = passes[1].getImageData(0, top, W, h).data;
+        for (let y = 0; y < h; y++) {
+          const gy = top + y;
+          for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            // how much of this pixel is covered at all, times the ink's own weight
+            const d = (du[i] * du[i + 3]) / 255;
+            if (!d) {
+              cu[i + 3] = 0;
+              continue;
+            }
+            const m = (du[i + 1] + 4) >> 3;
+            const ramp = m < RAMP_CODES.length ? RAMP_CODES[m] : RAMP_CODES[BLDG];
+            const steps = ramp.length - 1;
+            const gx = x >> 1;
+            const q = Math.round((d / 255) * steps + BAYER[((gy >> 2) & 3) * 4 + (gx & 3)]);
+            const c = ramp[q < 1 ? 1 : q > steps ? steps : q];
+            const grain = m < 32 ? GRAIN[m] : 0;
+            let lift = 1;
+            if (grain) lift += grain * (NOISE[((((gy * 3) / res) & 255) << 8) | (((x * 3) / res) & 255)] * 0.85 + NOISE[(((gy >> 2) & 255) << 8) | ((x >> 3) & 255)] * 0.15);
+            if (c !== 32) lift *= 1 - weave * 0.5 + (weave * glyphs(c)[(gy & 3) * 2 + (x & 1)]) / 255;
+            cu[i] = Math.min(255, cu[i] * lift);
+            cu[i + 1] = Math.min(255, cu[i + 1] * lift);
+            cu[i + 2] = Math.min(255, cu[i + 2] * lift);
+            cu[i + 3] = d;
+          }
+        }
+        out.putImageData(hue, 0, top);
+        yield;
+      }
+      return { y: y0, h: y1 - y0, art };
+    }
+
+    /** How far up the skyline is, 0-1. */
+    const risen = (t: number) => (riseAt ? clamp01((t - riseAt) / RISE_MS) : 1);
+    const middle = () => clamp01(((GG.t1 + GG.t2) / 2 - V.left) / (V.right - V.left));
+
+    /** Copies a still layer to the page. */
+    const show = (c: HTMLCanvasElement, layer: Still) => {
+      const x = pen2d(c);
+      x.clearRect(0, 0, c.width, c.height);
+      const u = layer === stills?.city ? risen(now()) : 1;
+      if (u >= 1) x.drawImage(layer.art, 0, 0);
+      else {
+        // each building comes up out of the waterline, from the bridge outward
+        const shore = Math.round((bands.lake[0] - layer.y) * res);
+        const { width: w, height: h } = layer.art;
+        const mid = middle();
+        for (let i = 0; i + 1 < cuts.length; i++) {
+          const [a, b] = [cuts[i], cuts[i + 1]];
+          const late = clamp01(u * 1.6 - (Math.abs((a + b) / 2 / w - mid) * 0.6) / Math.max(mid, 1 - mid));
+          const sunk = (1 - late) ** 3 * shore;
+          if (b <= a || shore - sunk < 1) continue;
+          x.drawImage(layer.art, a, 0, b - a, shore - sunk, a, sunk, b - a, shore - sunk);
+          x.globalAlpha = late;
+          x.drawImage(layer.art, a, shore, b - a, h - shore, a, shore, b - a, h - shore);
+          x.globalAlpha = 1;
         }
       }
-      return true;
     };
 
-    /** Repaints the static layers: on resize, on a theme change, when the weather arrives. */
-    const build = () => {
+    // ---- putting a scene together ----
+    function* build(): Generator<void, void> {
       const P = mode === 'night' ? NIGHT : DAY;
       const night = mode === 'night';
-      scene = { towers: towersIn(V.left, V.right), flicker: [] };
-      layers.forEach(([c, d], i) => {
-        for (const [canvasN, pass] of [[c, 0], [d, 1]] as const) {
-          const x = canvasN.getContext('2d', { willReadFrequently: true })!;
-          x.clearRect(0, 0, canvasN.width, canvasN.height);
-          const p = makePen(x, pass, V);
-          if (i === 0) paintSky(p, V, P, night, to, sf);
-          if (i === 1) {
-            if (pass === 1) scene.flicker = [];
-            paintSkyline(p, V, P, night, to, sf, scene);
-          }
-          if (i === 2) paintIsland(p, V, P, night, to, sf);
-        }
+      const next: Scene = { towers: towersIn(V.left, V.right), flicker: [] };
+      const cityArt = yield* bake(bands.city, (p, pass) => {
+        if (pass === 1) next.flicker = [];
+        return paintSkyline(p, V, P, night, to, sf, next);
       });
-      // per column of type: how much fog, rain, snow and storm it gets
-      const { cols, rows, cw, s } = V;
-      fogCol = new Float32Array(cols);
-      rainCol = new Float32Array(cols);
-      snowCol = new Float32Array(cols);
-      stormCol = new Float32Array(cols);
-      for (let x = 0; x < cols; x++) {
-        const w = localWeather(to, sf, V.left + ((x + 0.5) * cw) / s);
-        fogCol[x] = Math.min(1, w.fog + w.rain * 0.25 + w.snow * 0.2);
-        rainCol[x] = w.rain;
-        snowCol[x] = w.snow;
-        stormCol[x] = w.storm;
+      const islandArt = yield* bake(bands.island, (p) => paintIsland(p, V, P, night, to, sf));
+      {
+        // solid ground under the grass, so the lake never shows through it
+        const x = pen2d(islandArt.art);
+        x.globalCompositeOperation = 'destination-over';
+        const ground: number[] = [V.left - 5, BAND_BOTTOM + 5];
+        for (let gx = V.left - 5; gx <= V.right + 5; gx += 4) ground.push(gx, islandY(gx) + 1);
+        makePen(x, 2, V, { res, y: bands.island[0] }).poly([P.bg[0], P.bg[1], P.bg[2], 1, SKY], [...ground, V.right + 5, BAND_BOTTOM + 5]);
       }
-      // the starfield, thicker along the Milky Way
+
+      // the haze, and everything that falls
+      const at = (x: number) => localWeather(to, sf, V.left + x / V.s);
+      const art = document.createElement('canvas');
+      art.width = Math.ceil(V.width / 4) + 40;
+      art.height = Math.ceil(V.height / 4);
+      const fog = new ImageData(art.width, art.height);
+      let thick = 0;
+      for (let x = 0; x < art.width; x++) {
+        const w = at((x - 20) * 4);
+        const f = Math.min(1, w.fog + w.rain * 0.25 + w.snow * 0.2);
+        thick = Math.max(thick, f);
+        if (f < 0.02) continue;
+        for (let y = 0; y < art.height; y++) {
+          const sy = V.top + (y * 4) / V.s;
+          const low = sy < SHORE ? 0.15 + 0.7 * clamp01((sy - (SHORE - 320)) / 320) : 0.85 - 0.45 * smooth((sy - SHORE) / 110);
+          const n = NOISE[((((y * 1.6) | 0) & 255) << 8) | (((x * 0.5) | 0) & 255)];
+          const i = (y * art.width + x) * 4;
+          fog.data.set([P.fog[0], P.fog[1], P.fog[2], 255 * clamp01(f * low * (0.62 + n * 0.22))], i);
+        }
+      }
+      art.getContext('2d')!.putImageData(fog, 0, 0);
+      const falling: typeof drops = [];
+      const most = Math.min(1500, (V.width * V.height) / 900);
+      for (let i = 0; i < most; i++) {
+        const x = hash(i, 11) * V.width;
+        const w = at(x);
+        const k = hash(i, 12);
+        if (w.rain > 0.02 && k < w.rain * 0.8) falling.push({ x, y: hash(i, 13) * V.height, v: 520 + hash(i, 14) * 260, k: hash(i, 15), snow: false });
+        else if (w.snow > 0.02 && k < w.snow * 0.6) falling.push({ x, y: hash(i, 13) * V.height, v: 34 + hash(i, 14) * 40, k: hash(i, 15), snow: true });
+      }
+      yield;
+
+      // everything is ready: change the whole picture in one frame
+      scene = next;
+      glazed = next.towers.filter((b) => !b.back && b.h > 60 && facadeOf(b, P) === 'curtain');
+      const first = !stills;
+      stills = { city: cityArt, island: islandArt };
+      // the landmarks rise whole; everything between them, building by building
+      const whole4 = [[546, 684], [684, 722], [1084, 1500], [1500, 1745], [1782, 1817], [1990, 1e5]];
+      const edges = [...whole4.flat(), ...next.towers.map((b) => b.x)].filter((x) => x > V.left && x < V.right && !whole4.some(([a, b]) => x > a && x < b));
+      cuts = [0, ...edges.sort((a, b) => a - b).map((x) => Math.round((x - V.left) * V.s * res)), cityArt.art.width];
+      fogArt = thick > 0.03 ? art : null;
+      drops = falling;
+      const whole = [0, V.height] as const;
+      fit(sky, whole, res);
+      fit(air, whole, soft);
+      fit(city, bands.city, res);
+      fit(movers, bands.movers, res);
+      fit(island, bands.island, res);
+      fit(people, bands.island, res);
+      show(city, cityArt);
+      show(island, islandArt);
+      const wet = !!fogArt || drops.length > 0 || to.storm + sf.storm > 0.3;
+      fit(weather, wet ? whole : [0, 1], 1);
+      weather.style.display = wet ? '' : 'none';
+      const base = makePen(pen2d(sky), 2, V, { res, y: 0 });
+      paintSky(base, V, P, night, to, sf);
+      // most stars are still; the brighter ones twinkle in the layer above
       stars = [];
       if (night) {
         const { x0, y0, x1, y1, w: half } = skyMarks(V).milky;
         const len = Math.hypot(x1 - x0, y1 - y0);
-        for (let y = 0; y < Math.min(rows, shoreRow - 2); y++) {
-          const sy = rowY[y];
-          for (let x = 0; x < cols; x++) {
-            const sx = V.left + ((x + 0.5) * cw) / s;
-            const w = localWeather(to, sf, sx);
-            const dist = Math.abs((x1 - x0) * (y0 - sy) - (x0 - sx) * (y1 - y0)) / len;
-            const band = Math.exp(-((dist / (half * 1.2)) ** 2));
-            const pStar = (0.011 + band * 0.05) * clamp01(1.1 - w.cloud * 1.1) * (1 - w.fog);
-            if (hash(x * 3 + 1, y * 7 + 3) < pStar) stars.push({ at: y * cols + x, b: hash(x, y + 999), p: hash(x + 5, y) * 6.28, warm: hash(y, x) < 0.25 });
-          }
+        const n = Math.round((V.width * V.height) / 700);
+        for (let i = 0; i < n; i++) {
+          const x = V.left + hash(i, 201) * (V.right - V.left);
+          const y = V.top + hash(i, 202) * (SHORE - 130 - V.top);
+          const w = localWeather(to, sf, x);
+          const dist = Math.abs((x1 - x0) * (y0 - y) - (x0 - x) * (y1 - y0)) / len;
+          const band = Math.exp(-((dist / (half * 1.2)) ** 2));
+          if (hash(i, 203) > (0.22 + band * 0.6) * clamp01(1.1 - w.cloud * 1.1) * (1 - w.fog)) continue;
+          // they thin out gradually toward the text, to none behind it
+          const q = V.quiet;
+          const near = q ? Math.hypot(Math.max(0, q.x0 - x, x - q.x1), Math.max(0, y - q.y1)) : 1e3;
+          if (hash(i, 207) >= smooth(near / 110)) continue;
+          const b = hash(i, 204) ** 3;
+          const rgb: RGB = hash(i, 205) < 0.25 ? [255, 236, 208] : [214, 226, 255];
+          const star = { x, y, r: (0.7 + b * 0.9) / V.s, b: 0.2 + b * 0.8, phase: hash(i, 206) * 6.28, rgb };
+          if (b > 0.35) stars.push(star);
+          else base.rect([rgb[0], rgb[1], rgb[2], star.b * 0.8, SKY], x, y, star.r, star.r);
         }
       }
-      measureColumn();
-      dirty = true;
-      setLabel(describe(mode, to, sf));
-    };
-
-    /** Paints the moving layers and turns rows [y0, y1) into characters, into `base`. */
-    const compute = (t: number, y0: number, y1: number) => {
-      const P = mode === 'night' ? NIGHT : DAY;
-      const night = mode === 'night';
-      const { cols, rows } = V;
-      if (y1 <= y0) return;
-      const W = cols * SX;
-      const py0 = y0 * SY;
-      const ph = (y1 - y0) * SY;
-      for (const [x, pass] of [[cctx, 0], [dctx, 1]] as const) {
-        x.save();
-        x.beginPath();
-        x.rect(0, py0, W, ph);
-        x.clip();
-        x.fillStyle = '#000';
-        x.fillRect(0, py0, W, ph);
-        const p = makePen(x, pass, V);
-        x.drawImage(layers[0][pass], 0, 0);
-        paintClouds(p, V, P, night, t, to, sf, y0 >= bandRow);
-        x.drawImage(layers[1][pass], 0, 0);
-        if (y1 > bandRow) paintWater(p, V, P, night, t, to, sf, scene);
-        x.drawImage(layers[2][pass], 0, 0);
-        x.restore();
-      }
-      const cpx = cctx.getImageData(0, py0, W, ph).data;
-      const dpx = dctx.getImageData(0, py0, W, ph).data;
-      const cu = new Uint32Array(cpx.buffer, cpx.byteOffset, W * ph);
-      const du = new Uint32Array(dpx.buffer, dpx.byteOffset, W * ph);
-
-      const bolt = boltOn(t);
-      const fogRGB = P.fog;
-      const bg = P.bg;
-      const drift = t / 7000;
-      const n = SX * SY;
-      const vm = new Uint8Array(n);
-      const vw = new Float64Array(n);
-      const fogWave = new Float32Array(cols).map((_, x) => 0.8 + 0.2 * Math.sin(x / 23 + drift));
-      for (let y = y0; y < y1; y++) {
-        const sy = rowY[y];
-        const fogRow = sy < SHORE ? 0.15 + 0.7 * clamp01((sy - (SHORE - 320)) / 320) : sy < 572 ? 0.8 : 0.4;
-        for (let x = 0; x < cols; x++) {
-          let r = 0, g = 0, b = 0, sum = 0, peak = -1, pi = 0;
-          // material: a vote, weighted toward ink, among samples that are cleanly one material
-          let vn = 0;
-          for (let j = 0; j < SY; j++) {
-            let i = ((y - y0) * SY + j) * W + x * SX;
-            for (let k = 0; k < SX; k++, i++) {
-              const cv = cu[i];
-              r += cv & 255;
-              g += (cv >>> 8) & 255;
-              b += (cv >>> 16) & 255;
-              const dv = du[i];
-              const v = dv & 255;
-              sum += v;
-              const mg = (dv >>> 8) & 255;
-              const off = mg & 7;
-              if (off <= 1 || off >= 7) {
-                vm[vn] = (mg + 4) >> 3;
-                vw[vn++] = (v + 8) * (v + 8);
-              }
-              if (v > peak) {
-                peak = v;
-                pi = i;
-              }
-            }
-          }
-          // no sample is cleanly one material (all antialiased edges): borrow the neighbour's
-          let m = x > 0 ? mats[y * cols + x - 1] : SKY;
-          let same = vn > 0;
-          for (let a = 1; a < vn && same; a++) same = vm[a] === vm[0];
-          if (same) m = Math.min(RAMPS.length - 1, vm[0]);
-          else if (vn > 0) {
-            m = vm[0];
-            let best = -1;
-            for (let a = 0; a < vn; a++) {
-              let w = 0;
-              for (let c = 0; c < vn; c++) if (vm[c] === vm[a]) w += vw[c];
-              if (w > best) (best = w), (m = vm[a]);
-            }
-            if (m >= RAMPS.length) m = RAMPS.length - 1;
-          }
-          let d = sum / n / 255;
-          r /= n;
-          g /= n;
-          b /= n;
-          // points of light and thin steel hold their weight even when they're smaller than a cell
-          const bright = m === LIGHT || m === WIN || m === STREAK;
-          if (bright || m === STEEL || m === MOON) {
-            d = Math.max(d, (peak / 255) * 0.8);
-            const pc = cu[pi];
-            r = r * 0.3 + (pc & 255) * 0.7;
-            g = g * 0.3 + ((pc >>> 8) & 255) * 0.7;
-            b = b * 0.3 + ((pc >>> 16) & 255) * 0.7;
-          }
-          // fog and haze: low and drifting, thickest on the water
-          const f = fogCol[x] * fogRow * fogWave[x];
-          if (f > 0.03) {
-            const keep = bright ? 1 - f * 0.4 : 1 - f * 0.72;
-            d = d * keep + fogRGB[3] * f * (bright ? 0 : 1);
-            r += (fogRGB[0] - r) * f * (bright ? 0.3 : 0.9);
-            g += (fogRGB[1] - g) * f * (bright ? 0.3 : 0.9);
-            b += (fogRGB[2] - b) * f * (bright ? 0.3 : 0.9);
-            if (f > 0.45 && !bright) m = CLOUD;
-          }
-          // a flash lights the sky and the clouds
-          if (bolt && stormCol[x] > 0.3 && (m === SKY || m === CLOUD || m === CIRRUS)) {
-            const k = stormCol[x] * (night ? 0.6 : 0.35);
-            d = night ? d + k * 0.35 : d * (1 - k);
-            r += (P.bolt[0] - r) * k;
-            g += (P.bolt[1] - g) * k;
-            b += (P.bolt[2] - b) * k;
-          }
-          // under the text: thinner, lighter type
-          const at = y * cols + x;
-          dRaw[at] = d;
-          const fd = fade[at];
-          if (fd > 0) {
-            d *= 1 - fd;
-            r += (bg[0] - r) * fd * 0.45;
-            g += (bg[1] - g) * fd * 0.45;
-            b += (bg[2] - b) * fd * 0.45;
-          }
-          dFade[at] = d;
-          mats[at] = m;
-          baseTint[at] = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-        }
-      }
-
-      // characters: an outline where a shape meets something lighter, otherwise the material's ramp
-      const last = rows - 1;
-      for (let y = y0; y < y1; y++) {
-        for (let x = 0; x < cols; x++) {
-          const at = y * cols + x;
-          const m = mats[at];
-          const e = EDGE[m];
-          const dr = dRaw[at];
-          let c = 0;
-          if (e && fade[at] < 0.3 && dr > 0.1) {
-            const lo = dr * 0.55;
-            const l = x > 0 && dRaw[at - 1] < lo;
-            const rr = x < cols - 1 && dRaw[at + 1] < lo;
-            const u = y > 0 && dRaw[at - cols] < lo;
-            const dn = y < last && dRaw[at + cols] < lo;
-            if (l || rr || u || dn) {
-              if (e === 1) {
-                if (u && l && !rr && y < last && x > 0 && dRaw[at + cols - 1] >= lo) c = 47; //       /
-                else if (u && rr && !l && y < last && x < cols - 1 && dRaw[at + cols + 1] >= lo) c = 92; // \
-                else if (l !== rr) c = 124; //                                                          |
-                else if (u) c = 45; //                                                                  -
-                else if (l && rr) c = 124;
-              } else if (e === 2) {
-                c = u && (l || rr) ? 46 : dn && l ? 96 : dn && rr ? 39 : l ? 40 : rr ? 41 : 0; // . ` ' ( )
-              } else {
-                c = u && l ? 47 : u && rr ? 92 : u ? 45 : 0;
-              }
-            }
-          }
-          if (!c) {
-            const ramp = RAMP_CODES[m];
-            const steps = ramp.length - 1;
-            const soft = m === SKY || m === WATER || m === CLOUD || m === CIRRUS || m === CLOUD_LIT || m === CLOUD_SHADE || m === BACK;
-            const q = Math.round((dFade[at] + dither[at] * ((soft ? 0.9 : 0.45) / steps)) * steps);
-            c = ramp[q < 0 ? 0 : q > steps ? steps : q];
-          }
-          base[at] = c;
-        }
-      }
-    };
-
-    // lightning: now and then, over whichever city has a storm
-    const boltOn = (t: number) => (to.storm > 0.3 || sf.storm > 0.3) && (t % 7000 < 160 || (t % 7000 > 260 && t % 7000 < 330));
-
-    const render = (t: number) => {
-      const P = mode === 'night' ? NIGHT : DAY;
-      const night = mode === 'night';
-      const { cols, rows, cw, ch } = V;
-      if (measureColumn()) dirty = true;
-      const bolt = boltOn(t);
-      if (bolt !== !!lastBolt) dirty = true;
-      lastBolt = bolt ? 1 : 0;
-      // the band moves every frame; the sky above changes slowly, so it's refreshed twice a second
-      if (dirty || t - lastSky > 500 || t < lastSky) {
-        compute(t, 0, rows);
-        lastSky = t;
-        dirty = false;
+      fit(lake, bands.lake, res);
+      const marks = skyMarks(V);
+      const light = night ? marks.moon : marks.sun;
+      const there = localWeather(to, sf, light.x);
+      const open = there.cloud < 0.7 && there.rain + there.snow + there.fog < 0.1;
+      const tint = (k: Ink) => (night ? k.map((c, i) => (i < 3 ? c * (k[3] * 2 + 0.3) : c)) : k);
+      if (water) {
+        // the mirror only needs half the detail
+        const half = document.createElement('canvas');
+        half.width = Math.min(2048, Math.round(cityArt.art.width / 2));
+        half.height = Math.max(1, Math.round((cityArt.art.height * half.width) / cityArt.art.width));
+        const h = half.getContext('2d')!;
+        h.imageSmoothingQuality = 'high';
+        h.drawImage(cityArt.art, 0, 0, half.width, half.height);
+        const haze = localWeather(to, sf, (V.left + V.right) / 2);
+        water.size(V.width, bands.lake[1] - bands.lake[0], res);
+        water.look({
+          far: tint(P.waterFar), near: tint(P.waterNear), night,
+          light: night ? [226, 222, 210] : [255, 250, 236],
+          lightX: (light.x - V.left) * V.s,
+          glitter: open ? (night ? 0.7 : 0.95) : 0,
+          fog: [P.fog[0], P.fog[1], P.fog[2], Math.min(0.6, haze.fog * 0.5)],
+          scale: V.s,
+          mid: middle(),
+          skylineTop: bands.lake[0] - cityArt.y,
+          skylineFoot: cityArt.y + cityArt.h - bands.lake[0],
+        }, half);
       } else {
-        compute(t, bandRow, rows);
+        // no GPU: a still lake
+        const x = pen2d(lake);
+        x?.fillRect(0, 0, lake.width, lake.height);
       }
-      chars.set(base);
-      tint.set(baseTint);
+      setLabel(describe(mode, to, sf));
+      if (first && waiting()) riseAt = performance.now() + 150;
+      draw(now());
+      setReady(true);
+      if (first) {
+        // tell the intro its stage is ready
+        document.documentElement.dataset.sceneUp = '';
+        window.dispatchEvent(new Event('scene-up'));
+      }
+    }
 
-      const pack = (rgb: RGB) => ((rgb[0] >> 3) << 10) | ((rgb[1] >> 3) << 5) | (rgb[2] >> 3);
-      const put = (x: number, y: number, c: string, rgb: RGB, soft = false) => {
-        if (x < 0 || y < 0 || x >= cols || y >= rows) return;
-        const at = y * cols + x;
-        const fd = fade[at];
-        if (fd > 0.5 || (soft && fd > 0.2 && hash(at, 3) < fd)) return;
-        chars[at] = c.charCodeAt(0);
-        tint[at] = pack(fd > 0 ? (rgb.map((v, i) => v + (P.bg[i] - v) * fd * 0.5) as RGB) : rgb);
-      };
-      const toCell = (x: number, y: number) => [Math.floor(((x - V.left) * V.s) / cw), Math.floor(((y - V.top) * V.s) / ch)];
+    // ---- the moving layers ----
+    const now = () => (still ? 20000 : performance.now());
+    const clean = (c: HTMLCanvasElement) => {
+      const x = pen2d(c);
+      x.clearRect(0, 0, c.width, c.height);
+      return x;
+    };
+    const draw = (t: number) => {
+      const P = mode === 'night' ? NIGHT : DAY;
+      const night = mode === 'night';
+      const up = risen(t);
+      if (stills && riseAt) {
+        show(city, stills.city);
+        // boats and traffic set out once the city stands
+        movers.style.opacity = people.style.opacity = String(smooth((up - 0.7) / 0.3));
+        if (up >= 1) riseAt = 0;
+      }
+      const a = clean(air);
+      const high = makePen(a, 2, V, { res: soft, y: 0 }, true);
+      paintAir(high, V, P, night, t, to, sf, stars, still);
+      paintClouds(high, V, P, night, t, to, sf);
 
-      // stars, twinkling; only where the sky is clear
-      for (const s of stars) {
-        if (mats[s.at] !== SKY) continue;
-        const tw = s.b * 0.7 + 0.3 * Math.sin(t / 1100 + s.p * 7);
-        if (tw < 0.25) continue;
-        const v = Math.round(110 + tw * 120);
-        const rgb: RGB = s.warm ? [v, v - 6, Math.max(0, v - 30)] : [v - 10, v - 4, Math.min(255, v + 24)];
-        put(s.at % cols, Math.floor(s.at / cols), tw > 0.85 ? '*' : tw > 0.6 ? '+' : '·', rgb);
-      }
-      if (night && !still) {
-        // a shooting star now and then
-        const cyc = Math.floor(t / 11000);
-        const into = t % 11000;
-        if (hash(cyc, 5) < 0.55 && into < 700) {
-          const x0 = Math.floor(hash(cyc, 6) * cols);
-          const y0 = Math.floor(hash(cyc, 7) * Math.max(1, bandRow * 0.6));
-          const head = Math.floor((into / 700) * 18);
-          for (let i = 0; i < 7; i++) {
-            const k = head - i;
-            if (k < 0) break;
-            const v = 230 - i * 24;
-            put(x0 + k * 2, y0 + k, i === 0 ? '*' : i < 3 ? '\\' : '·', [v, v, Math.min(255, v + 15)], true);
-          }
-        }
-      }
-      if (!night && !still && to.rain + sf.rain + to.storm + sf.storm < 0.2) {
-        // a plane crossing high with its contrail
-        const cyc = t % 48000;
-        if (cyc < 36000) {
-          const u = cyc / 36000;
-          const px = Math.floor(cols * (1.05 - u * 1.25));
-          const py = Math.floor(Math.max(2, bandRow * 0.16) + u * 4);
-          put(px, py, '=', [118, 124, 138]);
-          const len = Math.min(70, Math.floor(u * 260));
-          for (let i = 2; i < len; i++) {
-            const k = 1 - i / len;
-            const v = P.trail.map((c, j) => c + (P.bg[j] - c) * (1 - k) * 0.7) as RGB;
-            if (hash(i, Math.floor(t / 400)) < 0.15 + k * 0.6) put(px + i, py + Math.floor(i / 40), i < 20 ? '-' : '·', v, true);
-          }
-        }
-      }
-      for (const p of sprites(t, V, P, night, to, scene.towers)) {
-        const [x, y] = toCell(p.x, p.y);
-        put(x, y, p.ch, p.rgb);
-      }
+      water?.draw(t, up);
 
-      // rain and snow over the whole sky, per column of type; rain slants with the wind
-      const wind = (to.wind + sf.wind) / 2;
-      const slant = Math.min(0.8, wind / 50);
-      const per = Math.max(1, Math.round(rows / 55));
-      // on a big screen, fewer drops per cell: every drop that moves is a glyph to redraw
-      const thin = Math.min(1, 3000 / (cols * 5 * per * 0.55));
-      for (let x = 0; x < cols; x++) {
-        const rain = rainCol[x];
-        if (rain > 0.02) {
-          for (let k = 0; k < 5 * per; k++) {
-            if (hash(x, k) > rain * 0.55 * thin) continue;
-            const speed = (28 + hash(x, k + 9) * 14) * (rows / 60);
-            const y = Math.floor((hash(x, k + 50) * rows * 3 + (t / 1000) * speed) % (rows + 6)) - 3;
-            const cx = x - Math.round(y * slant);
-            const glyph = rain < 0.35 ? (k % 2 ? ',' : '.') : slant > 0.3 ? '/' : '|';
-            put(cx, y, glyph, P.rain, true);
-            if (rain > 0.6) put(cx + (slant > 0.3 ? 1 : 0), y - 1, glyph, P.rain, true);
-            if (y > shoreRow + 1 && hash(x, k + Math.floor(t / 300)) < 0.08) put(cx, y, 'o', P.rain, true);
-          }
-        }
-        const snow = snowCol[x];
-        if (snow > 0.02) {
-          for (let k = 0; k < 4 * per; k++) {
-            if (hash(x, k + 20) > snow * 0.45 * thin) continue;
-            const speed = (3 + hash(x, k + 30) * 4) * (rows / 60);
-            const y = Math.floor((hash(x, k + 70) * rows * 3 + (t / 1000) * speed) % (rows + 2)) - 1;
-            const cx = x + Math.round(Math.sin(t / 900 + hash(x, k) * 6.28) * 1.4 + y * slant * 0.4);
-            put(cx, y, hash(x, k + 40) < 0.5 ? '*' : '·', P.snow, true);
-          }
-        }
-      }
-      // the bolt itself, a jagged line from the cloud base down toward the towers
-      if (bolt) {
-        const pick = to.storm > 0.3 && (sf.storm < 0.3 || Math.floor(t / 7000) % 2 === 0) ? 'to' : 'sf';
-        const seed = Math.floor(t / 7000);
-        const bx0 = pick === 'to' ? 300 + hash(seed, 1) * 800 : 1500 + hash(seed, 1) * 450;
-        let [x, y0] = toCell(bx0, V.top + (SHORE - V.top) * 0.45);
-        const y1 = toCell(0, SHORE - 150)[1];
-        for (let y = y0; y < y1; y++) {
-          const step = hash(seed, y) < 0.5 ? -1 : 1;
-          put(x, y, step < 0 ? '/' : '\\', P.bolt);
-          x += step;
-        }
-      }
+      const m = clean(movers);
+      const mid = makePen(m, 2, V, { res, y: bands.movers[0] }, true);
+      paintMovers(mid, V, P, night, t, scene);
+      paintStreet(mid, V, P, night, t, to, glazed);
 
-      // draw only what changed since the last frame, batched by colour
-      const groups = new Map<number, number[]>();
-      ctx.font = `${ch >= 6 ? 600 : 500} ${ch}px ui-monospace, "SF Mono", Menlo, monospace`;
-      ctx.textBaseline = 'middle';
-      for (let i = 0; i < chars.length; i++) {
-        const c = chars[i];
-        if (c === shown[i] && (c === 32 || tint[i] === shownTint[i])) continue;
-        ctx.clearRect((i % cols) * cw, Math.floor(i / cols) * ch, cw, ch);
-        shown[i] = c;
-        shownTint[i] = tint[i];
-        if (c === 32) continue;
-        const list = groups.get(tint[i]);
-        if (list) list.push(i);
-        else groups.set(tint[i], [i]);
-      }
-      groups.forEach((cells, key) => {
-        ctx.fillStyle = `rgb(${((key >> 10) & 31) * 8 + 4},${((key >> 5) & 31) * 8 + 4},${(key & 31) * 8 + 4})`;
-        for (const i of cells) ctx.fillText(String.fromCharCode(chars[i]), (i % cols) * cw, Math.floor(i / cols) * ch + ch / 2);
-      });
+      const f = clean(people);
+      paintPeople(makePen(f, 2, V, { res, y: bands.island[0] }, true), V, P, night, t);
+
+      if (weather.style.display !== 'none') paintWeather(t, P, night);
     };
 
-    const now = () => (still ? 0 : performance.now());
-    // ~10fps; a big screen that takes longer to set slows down so it never eats more than ~12% of a core
-    let gap = 100;
+    const paintWeather = (t: number, P: Palette, night: boolean) => {
+      const x = clean(weather);
+      const { width, height } = V;
+      const slant = Math.min(0.5, (to.wind + sf.wind) / 120);
+      const colour = (c: RGB, o: number) => `rgba(${c[0]},${c[1]},${c[2]},${o})`;
+      /** Rain and snow are further off the nearer they fall to the text: only the faintest behind the words. */
+      const far = (px: number, y: number, k: number) => {
+        if (!text) return 1;
+        const near = Math.hypot(Math.max(0, text.x0 - px, px - text.x1), Math.max(0, y - text.y1));
+        return near > 30 + k * 90 ? 1 : 0.32;
+      };
+      // three depths of rain, each one path
+      for (let layer = 0; layer < 3; layer++) {
+        x.beginPath();
+        for (const d of drops) {
+          if (d.snow) continue;
+          const y = ((d.y + (t / 1000) * d.v) % (height + 40)) - 20;
+          const left = wrap(d.x - y * slant, width);
+          if (Math.floor(d.k * 3 * far(left, y, d.k)) !== layer) continue;
+          const long = 7 + layer * 4;
+          x.moveTo(left, y);
+          x.lineTo(left - long * slant, y + long);
+        }
+        x.lineWidth = 0.6 + layer * 0.2;
+        x.strokeStyle = colour(P.rain, 0.26 + layer * 0.14);
+        x.stroke();
+      }
+      x.fillStyle = colour(night ? P.snow : [255, 255, 255], 0.9);
+      x.strokeStyle = colour([150, 164, 186], 0.5);
+      x.lineWidth = 0.5;
+      x.beginPath();
+      for (const d of drops) {
+        if (!d.snow) continue;
+        const y = ((d.y + (t / 1000) * d.v) % (height + 12)) - 6;
+        const left = wrap(d.x + Math.sin(t / 1400 + d.k * 40) * 9 - y * slant * 0.5, width);
+        const r = (0.8 + d.k * 1.3) * Math.max(0.5, far(left, y, d.k));
+        x.moveTo(left + r, y);
+        x.arc(left, y, r, 0, 6.283);
+      }
+      x.fill();
+      if (!night) x.stroke();
+      // lightning over whichever city has the storm: one soft flash, then its echo
+      if (!still && to.storm + sf.storm > 0.3) {
+        const into = t % 7000;
+        const a = into < 420 ? Math.max(0, 1 - into / 180, into > 220 ? 0.7 - (into - 220) / 280 : 0) : 0;
+        if (a > 0.01) {
+          const seed = Math.floor(t / 7000);
+          const west = to.storm > 0.3 && (sf.storm < 0.3 || seed % 2 === 0);
+          const cx = ((west ? 300 + hash(seed, 1) * 800 : 1500 + hash(seed, 1) * 450) - V.left) * V.s;
+          const g = x.createRadialGradient(cx, height * 0.35, 0, cx, height * 0.35, height * 0.8);
+          g.addColorStop(0, colour(P.bolt, 0.3 * a));
+          g.addColorStop(1, colour(P.bolt, 0));
+          x.fillStyle = g;
+          x.fillRect(0, 0, width, height);
+          x.beginPath();
+          let bx = cx;
+          const y1 = (SHORE - 150 - V.top) * V.s;
+          for (let y = Math.max(height * 0.38, (text?.y1 ?? 0) + 12), i = 0; y < y1; y += 9, i++) {
+            x.lineTo(bx, y);
+            bx += (hash(seed, i) - 0.5) * 20;
+          }
+          x.lineWidth = 1.4;
+          x.strokeStyle = colour(P.bolt, a);
+          x.stroke();
+        }
+      }
+      if (fogArt) {
+        // two sheets sliding past each other, behind everything that falls
+        x.globalCompositeOperation = 'destination-over';
+        x.globalAlpha = 0.6;
+        x.drawImage(fogArt, -80 + Math.sin(t / 9000) * 70, 0, fogArt.width * 4, height);
+        x.drawImage(fogArt, -80 + Math.sin(t / 13000 + 2) * 70, 0, fogArt.width * 4, height);
+        x.globalAlpha = 1;
+        x.globalCompositeOperation = 'source-over';
+      }
+    };
+
+    // ---- running it ----
+    let raf = 0;
+    let last = 0;
+    let job: Generator<void, void> | null = null;
     const loop = (t: number) => {
       raf = requestAnimationFrame(loop);
-      if (!visible || t - last < gap) return;
+      if (job) {
+        // paint the next scene in the gaps, faster while there's nothing on screen yet
+        const until = performance.now() + (stills ? 9 : 30);
+        do {
+          if (job.next().done) job = null;
+        } while (job && performance.now() < until);
+      }
+      // 60 frames a second is plenty, also on a 120Hz screen
+      if (!visible || !stills || t - last < 12) return;
       last = t;
-      const t0 = performance.now();
-      render(t);
-      gap = Math.min(300, Math.max(100, gap * 0.8 + (performance.now() - t0) * 8 * 0.2));
+      draw(t);
     };
-
+    /** Starts painting the scene afresh; the old one stays up until the new one is whole. */
+    const rebuild = () => {
+      job = build();
+      if (!still) return;
+      for (const _ of job) void _;
+      job = null;
+    };
     layout();
-    build();
-    render(now());
-    setReady(true);
     if (!still) raf = requestAnimationFrame(loop);
 
-    // a still frame still follows the text when the page scrolls or the column changes
-    let pending = 0;
-    const nudge = () => {
-      if (!still || pending) return;
-      pending = requestAnimationFrame(() => {
-        pending = 0;
-        render(0);
-      });
+    // the column can change: a new page, a late font, a window narrowed
+    const reread = () => {
+      const is = readText();
+      if (!is || (text && Math.abs(is.y1 - text.y1) < 4 && Math.abs(is.x0 - text.x0) < 4)) return;
+      layout();
+      if (begun) settle();
     };
-    window.addEventListener('scroll', nudge, { passive: true });
-
+    const colRo = new ResizeObserver(reread);
+    const column = document.querySelector('.home-col');
+    if (column) colRo.observe(column);
+    document.fonts?.ready.then(() => alive && reread());
     // each city's live weather; a failed fetch just leaves the sky clear
     let alive = true;
     const refresh = () => {
       if (override) return;
       loadWeather().then((w) => {
-        if (!alive) return;
+        if (!alive || (to === w[0] && sf === w[1])) return;
         [to, sf] = w;
-        build();
-        render(now());
+        if (begun) settle();
       });
     };
+    // a change of weather waits for the intro to finish
+    let later = 0;
+    const settle = () => {
+      window.clearTimeout(later);
+      if (inIntro()) later = window.setTimeout(settle, 300);
+      else rebuild();
+    };
+    // start once the weather is known, or without it if it's slow
+    let begun = false;
+    const begin = () => {
+      if (begun || !alive) return;
+      begun = true;
+      rebuild();
+    };
     refresh();
+    if (override) begin();
+    else loadWeather().then(begin, begin);
+    const soon = window.setTimeout(begin, 450);
     const timer = window.setInterval(refresh, WEATHER_TTL);
 
     const onVisibility = () => (visible = document.visibilityState !== 'hidden');
     document.addEventListener('visibilitychange', onVisibility);
     const ro = new ResizeObserver(() => {
+      if (Math.abs(root.clientWidth - V.width) < 1 && Math.abs(root.clientHeight - V.height) < 1) return; // the observer's first call
       layout();
-      build();
-      render(now());
+      rebuild();
     });
-    ro.observe(canvas);
-    const colRo = new ResizeObserver(nudge);
-    const col = document.querySelector('.home-col');
-    if (col) colRo.observe(col);
+    ro.observe(root);
     // the theme is a class on <html>; follow it between day and night
     const mo = new MutationObserver(() => {
       const next: Mode = isNight() ? 'night' : 'day';
       if (next === mode) return;
       mode = next;
-      build();
-      render(now());
+      rebuild();
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
     return () => {
       alive = false;
+      window.clearTimeout(later);
+      window.clearTimeout(soon);
       window.clearInterval(timer);
       cancelAnimationFrame(raf);
-      cancelAnimationFrame(pending);
-      window.removeEventListener('scroll', nudge);
       document.removeEventListener('visibilitychange', onVisibility);
-      ro.disconnect();
       colRo.disconnect();
+      ro.disconnect();
       mo.disconnect();
+      water?.free();
     };
   }, []);
 
-  return <canvas ref={canvasRef} className={`ascii-pasture ${ready ? 'is-ready' : ''}`} role="img" aria-label={label} />;
+  return (
+    <div ref={rootRef} className={`ascii-pasture ${ready ? 'is-ready' : ''}`} role="img" aria-label={label}>
+      {['sky', 'air', 'lake', 'city', 'movers', 'island', 'people', 'weather'].map((layer) => (
+        <canvas key={layer} data-layer={layer} />
+      ))}
+    </div>
+  );
 }
 
 function describe(mode: Mode, to: Weather, sf: Weather) {
   const when = mode === 'night' ? 'at night, under the moon and stars' : 'by day';
   return (
     `Background: Toronto and San Francisco ${when}, drawn in coloured type. Toronto is ${to.label} and San Francisco ${sf.label}. ` +
-    'The CN Tower, the domed stadium, CityPlace, the bank towers, the L Tower and the Gardiner on the left, the Golden Gate Bridge across the water, ' +
+    'The CN Tower, the domed stadium, CityPlace, the bank towers, the L Tower and the Gardiner on the left, with North York\'s towers behind, the Golden Gate Bridge across the water, ' +
     'Sutro Tower and houses on the hills, the Transamerica Pyramid, the Salesforce Tower, the Millennium Tower, the Ferry Building and the Bay Bridge on the right. ' +
     'Sailboats, a tug, a container ship and the ferry cross the water, and in front, people walk and cycle along a tree-lined Island path with benches and lamps'
   );

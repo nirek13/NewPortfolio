@@ -15,7 +15,8 @@
 /* A measure of ~70 characters. The shelf keeps the wider column it was built for. */
 .home-col {
   max-width: 35.5rem;
-  padding: 5.5rem 1.5rem 4rem;
+  /* the foot is room for the skyline: on a short window the page scrolls rather than cover it */
+  padding: 5.5rem 1.5rem 12rem;
 }
 
 .home-col:has(.home-books) {
@@ -171,7 +172,7 @@
 }
 
 /* ---- arrival ------------------------------------------------------- */
-/* The lines rise in, one after another, as the signature intro clears.
+/* The lines rise in, one after another, once the signature has fallen away.
    The hidden state exists only while the intro is still on screen, so the
    resting state is always fully visible (and nothing moves for visitors who
    prefer reduced motion, since the intro never starts for them). */
@@ -180,8 +181,8 @@
 .home-intro > *,
 .home-books {
   transition:
-    opacity 0.7s var(--home-ease) calc(var(--rise, 0) * 70ms),
-    transform 0.7s var(--home-ease) calc(var(--rise, 0) * 70ms);
+    opacity 0.7s var(--home-ease) calc(450ms + var(--rise, 0) * 70ms),
+    transform 0.7s var(--home-ease) calc(450ms + var(--rise, 0) * 70ms);
 }
 
 .home-intro > :nth-child(1) { --rise: 1; }
@@ -219,7 +220,7 @@ html[data-sig-loading]:not(:has(.sig-loader.is-leaving)) :is(.home-head, .home-i
 
 @media (max-width: 520px) {
   .home-col {
-    padding: 3.5rem 1.25rem 3rem;
+    padding: 3.5rem 1.25rem 12rem;
   }
 
   .home-head {
@@ -244,15 +245,4 @@ html[data-sig-loading]:not(:has(.sig-loader.is-leaving)) :is(.home-head, .home-i
   .home-small {
     font-size: 13.5px;
   }
-}
-
-/* Legible over the art without clearing a box under it: every glyph gets a
-   tight halo in the page colour, so characters behind the words step aside
-   only where the letters are. */
-.home-col {
-  text-shadow:
-    0 0 1px hsl(var(--background)),
-    0 0 3px hsl(var(--background)),
-    0 0 6px hsl(var(--background)),
-    0 0 10px hsl(var(--background));
 }

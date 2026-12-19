@@ -10,28 +10,23 @@ import {
   INTRO_ONCE_PER_SESSION,
   INTRO_SESSION_KEY,
 } from '@/lib/signature-intro';
-import { AsciiIntroScene, type IntroSceneHandle } from '@/components/site/ascii-intro';
 
 /**
- * Intro: a hairline pen traces the signature, then the ink arrives as type:
- * cell by cell, left to right behind the pen, each cell flickering through a
- * glyph or two before it settles on a character that follows the stroke
- * (/ | \ -). After a short hold the characters fall away like rain into the
- * ASCII skyline behind the page, and the page rises in.
+ * Intro: played over the page's own scene. The sky and the lake open up, the
+ * skyline rises out of the water (see `AsciiPasture`), and a pen traces the
+ * signature in the sky above it. The ink follows as type: cell by cell, left
+ * to right, each flickering through a glyph or two before it settles on a
+ * character that follows the stroke. After a short hold the characters fall
+ * away like rain into the lake and the page's words take their place.
  *
- * Behind it all, once hydrated, a downtown seen from above builds in from the
- * edges (`AsciiIntroScene`), calm behind the signature. On leave it drains
- * away and falls with the ink while the overlay clears onto the page's own
- * scene, so one city hands over to the other.
- *
- * The trace is pure CSS and starts before hydration (the `data-sig-loading`
- * attribute is set by an inline script in the layout; `data-sig-start` records
- * the first painted frame). If the canvas can't run, the old solid ink (also
- * CSS) is the fallback.
+ * A click skips it. If the canvas can't run, solid ink (CSS) is the fallback.
  */
 
-/** When the ink starts, measured from the first painted frame (matches the CSS trace). */
-const INK_AT_MS = 1150;
+/** When the pen starts, and the ink behind it, measured from when the scene opens. */
+const PEN_AT_MS = 450;
+const INK_AT_MS = 1350;
+/** If the scene isn't painted by now, start without it. */
+const SCENE_WAIT_MS = 2500;
 /** How long the ink front takes to cross the signature. */
 const INK_MS = 1000;
 /** How long a cell flickers before it settles. */
@@ -50,6 +45,7 @@ type Cell = {
   vx: number;
   vy: number;
   delay: number;
+  done?: boolean; // painted for good
 };
 
 /** Stroke direction → a character that draws it. */
@@ -82,7 +78,7 @@ function buildCells(box: DOMRect, cw: number, ch: number): Cell[] {
   o.fillStyle = '#000';
   o.fill(path, 'evenodd');
   // thicken hairline strokes a touch so they survive the grid
-  o.lineWidth = 3.2;
+  o.lineWidth = 1.6;
   o.lineJoin = 'round';
   o.strokeStyle = '#000';
   o.stroke(path);
@@ -117,11 +113,11 @@ function buildCells(box: DOMRect, cw: number, ch: number): Cell[] {
         x,
         y,
         ch: strokeChar(gx, gy, v),
-        a: 0.55 + Math.min(1, v * 1.6) * 0.45,
+        a: Math.min(1, v * 1.15), // partly covered cells stay faint, so the edges are smooth
         settle: (c / cols) * INK_MS + Math.random() * 90,
         vx: (Math.random() - 0.5) * 50,
         vy: -20 - Math.random() * 60,
-        delay: (c / cols) * 220 + Math.random() * 80,
+        delay: (c / cols) * 130 + Math.random() * 60,
       });
     }
   }
@@ -133,7 +129,6 @@ export function SignatureLoader() {
   const rootRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sceneRef = useRef<IntroSceneHandle | null>(null);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -176,8 +171,9 @@ export function SignatureLoader() {
     let ctx: CanvasRenderingContext2D | null = null;
     let ink = '#000';
     let faint = 'rgba(0,0,0,.35)';
-    const CW = 6;
-    const CH = 10;
+    // fine enough to carry the pen's curves
+    const CW = 1;
+    const CH = 2;
     let inkStart = 0;
     let leaveAt = 0;
     let raf = 0;
@@ -191,7 +187,7 @@ export function SignatureLoader() {
       ctx = canvas.getContext('2d');
       if (!ctx) return false;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.font = `600 ${CH}px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`;
+      ctx.font = `700 ${CW / 0.6}px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`;
       ctx.textBaseline = 'top';
       const cs = getComputedStyle(root);
       ink = cs.color;
@@ -202,7 +198,8 @@ export function SignatureLoader() {
 
     const draw = (now: number) => {
       if (!ctx || !canvas) return;
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      // the ink builds up in place, each cell painted once; only the fall repaints everything
+      if (leaving) ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       const t = now - inkStart;
       const tl = leaving ? now - leaveAt : -1;
       const H = window.innerHeight;
@@ -211,28 +208,34 @@ export function SignatureLoader() {
       for (const c of cells) {
         if (tl >= 0) {
           // falling: a small hop, then gravity, fading out as it goes
+          if (c.settle > leaveAt - inkStart) continue; // skipped before the ink got here
           const s = Math.max(0, tl - c.delay) / 1000;
           const y = c.y + c.vy * s + 0.5 * 1500 * s * s;
           const x = c.x + c.vx * s;
-          const fade = Math.max(0, 1 - s / 0.75);
+          const fade = Math.max(0, 1 - s / 0.5);
           if (fade <= 0 || y > H) continue;
           alive++;
           ctx.globalAlpha = c.a * fade;
           ctx.fillStyle = ink;
-          ctx.fillText(c.ch, x, y);
+          ctx.fillRect(x, y, CW, CH); // too small and quick to read as type, and far cheaper
           continue;
         }
+        if (c.done) continue;
         const until = c.settle - t;
         if (until > FLICKER_MS) continue; // the ink hasn't reached it
-        alive++;
+        ctx.clearRect(c.x, c.y, CW, CH);
         if (until > 0) {
           // flickering through noise on the way in
           ctx.globalAlpha = 0.6;
           ctx.fillStyle = faint;
           ctx.fillText(NOISE[(Math.random() * NOISE.length) | 0], c.x, c.y);
         } else {
-          ctx.globalAlpha = c.a;
+          c.done = true;
+          // a solid stroke, with the type woven through it like the scene behind
           ctx.fillStyle = ink;
+          ctx.globalAlpha = c.a * 0.94;
+          ctx.fillRect(c.x, c.y, CW, CH);
+          ctx.globalAlpha = c.a;
           ctx.fillText(c.ch, c.x, c.y);
         }
       }
@@ -268,7 +271,6 @@ export function SignatureLoader() {
       leaveAt = performance.now();
       mark('leave');
       root?.classList.add('is-leaving');
-      sceneRef.current?.leave();
       if (ascii) {
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(draw);
@@ -283,10 +285,10 @@ export function SignatureLoader() {
     };
 
     const arm = () => {
-      const base = Number(html.dataset.sigStart) || boot.start || performance.now();
+      const base = performance.now();
       mark('armed');
-      // the ink starts on its own schedule, or right away if hydration came late
-      inkStart = Math.max(performance.now() + 60, base + INK_AT_MS);
+      inkStart = base + INK_AT_MS;
+      after(PEN_AT_MS, () => root?.classList.add('is-tracing'));
       if (ascii) raf = requestAnimationFrame(draw);
       // fade the pen line once the ink front is well under way
       after(inkStart + INK_MS * 0.6 - performance.now(), () => root?.classList.add('is-inked'));
@@ -302,11 +304,27 @@ export function SignatureLoader() {
       after(base + INTRO_MAX_WAIT_MS - performance.now(), leave);
     };
     // double rAF: the boot script's own rAF (which stamps data-sig-start) runs first
-    const armRaf = requestAnimationFrame(() => requestAnimationFrame(arm));
+    const open = () => root?.classList.add('is-open');
+    let armed = false;
+    const start = () => {
+      if (armed || leaving) return;
+      armed = true;
+      arm();
+    };
+    const onScene = () => {
+      open();
+      start();
+    };
+    window.addEventListener('scene-up', onScene);
+    const armRaf = requestAnimationFrame(() => requestAnimationFrame(() => {
+      if ('sceneUp' in html.dataset) onScene();
+    }));
+    after(SCENE_WAIT_MS, start);
 
     root?.addEventListener('click', leave);
 
     return () => {
+      window.removeEventListener('scene-up', onScene);
       cancelAnimationFrame(armRaf);
       cancelAnimationFrame(raf);
       timers.forEach((t) => window.clearTimeout(t));
@@ -318,7 +336,6 @@ export function SignatureLoader() {
 
   return (
     <div ref={rootRef} className="sig-loader" aria-hidden="true">
-      <AsciiIntroScene handle={sceneRef} />
       <div ref={markRef} className="sig-loader-mark">
         <svg className="sig-fill-svg" viewBox={SIGNATURE_VIEWBOX}>
           <path d={SIGNATURE_PATH} fill="currentColor" fillRule="evenodd" />
