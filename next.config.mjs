@@ -12,7 +12,6 @@ const nextConfig = {
   },
   async redirects() {
     return [
-      { source: '/about', destination: '/', permanent: false },
       { source: '/resume.pdf', destination: '/coming-soon', permanent: false },
     ];
   },
